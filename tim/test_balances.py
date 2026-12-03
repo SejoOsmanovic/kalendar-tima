@@ -154,7 +154,7 @@ class CalendarEntryTests(TestCase):
         self.assertNotContains(self.client.get(reverse("calendar")), "Add Sick Day")
         self.assertEqual(self.client.get(url).status_code, 403)
 
-    def test_calendar_dialog_lists_entry_types_only_for_administrators(self):
+    def test_calendar_dialog_lists_administrative_entry_types(self):
         training = EntryType.objects.create(name="Training", color="blue")
         EntryType.objects.create(name="Sick days", color="pink")
         url = reverse("calendar", query={"dan": "2026-12-17", "osoba": self.worker.pk})
@@ -166,8 +166,30 @@ class CalendarEntryTests(TestCase):
         self.assertEqual(choices["Training"], reverse("entry", query={
             "datum": "2026-12-17", "osoba": self.worker.pk, "vrsta": f"custom-{training.pk}",
         }))
+
+    def test_member_can_request_time_off_from_the_calendar_dialog(self):
         self.client.force_login(self.worker)
-        self.assertNotContains(self.client.get(url), 'id="calendar-entry-dialog"')
+        date_selected = date(2026, 12, 17)
+        page = self.client.get(reverse("calendar", query={
+            "dan": date_selected.isoformat(), "osoba": self.admin.pk,
+        }))
+        self.assertContains(page, 'id="calendar-entry-heading">Request time off')
+        choices = dict(page.context["quick_entry_options"])
+        self.assertEqual(choices, {
+            label: reverse("ask", query={"datum": date_selected.isoformat(), "vrsta": kind})
+            for label, kind in (("Days off", "free"), ("Sick Day", "sick"))
+        })
+        url = choices["Sick Day"]
+        form = self.client.get(url).context["form"]
+        self.assertEqual(form["kind"].value(), "sick")
+        self.assertEqual(form["start"].value(), "12/17/2026")
+        self.assertRedirects(self.client.post(url, {
+            "kind": "sick", "start": "12/17/2026", "worker": self.admin.pk,
+        }), reverse("mine"))
+        item = LeaveRequest.objects.get()
+        self.assertEqual((item.worker_id, item.start, item.end, item.kind, item.status),
+                         (self.worker.pk, date_selected, date_selected, "sick", "pending"))
+        self.assertFalse(Day.objects.exists())
 
     def test_calendar_uses_the_existing_sick_day_color_for_one_sick_day_label(self):
         self.client.force_login(self.admin)

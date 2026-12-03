@@ -16,11 +16,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .forms import Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
-from .models import Day, KINDS, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
-from .models import AnnualAllowance, SICK_DAY_LABEL, SlackSubscription, is_sick_day_name
+from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
+from .models import AnnualAllowance, SICK_DAY_LABEL, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
-from .slack_reminders import send_test_reminder
+from .slack_reminders import active_slack_subscriptions, send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
 ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
@@ -171,14 +171,18 @@ def calendar_view(request):
     legend = [(sick_badge if kind == "sick" else kind, label) for kind, label in KINDS]
     legend += [(entry_type.badge_class, entry_type.name) for entry_type in custom_types]
     entry_shortcuts = []
-    quick_entry_options = []
+    query = {"datum": selected.isoformat()}
     if request.user.is_staff:
-        query = {"datum": selected.isoformat(), "osoba": person}
+        query["osoba"] = person
         entry_shortcuts = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in (
             ("sick", f"Add {SICK_DAY_LABEL}"), ("holiday", "Add Holiday"), ("free", "Other entry"),
         )]
         entry_kinds = KINDS + [(f"custom-{entry_type.pk}", entry_type.name) for entry_type in custom_types]
-        quick_entry_options = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in entry_kinds]
+        entry_route = "entry"
+    else:
+        entry_kinds = LEAVE
+        entry_route = "ask"
+    quick_entry_options = [(label, reverse(entry_route, query={**query, "vrsta": kind})) for kind, label in entry_kinds]
     first = selected.replace(day=1)
     return render(request, "calendar.html", {"selected": selected, "today": today, "month": MONTHS[selected.month-1],
         "prev": (first-timedelta(days=1)).replace(day=1), "next": (first+timedelta(days=32)).replace(day=1),
@@ -194,7 +198,8 @@ def insert_days(workers, start, end, kind, source=None, holiday_name="", entry_t
 
 @login_required
 def ask(request):
-    form = Ask(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial={"start": request.GET.get("datum", "")})
+    initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
+    form = Ask(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial=initial)
     if request.method == "POST" and form.is_valid():
         LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
         messages.success(request, "Your request has been submitted.")
@@ -373,10 +378,13 @@ def team(request):
         else:
             messages.success(request, "Account created.")
             return redirect("team")
+    slack_test_members = set()
+    if settings.SLACK_BOT_TOKEN and settings.SLACK_REMINDER_KEY:
+        slack_test_members = set(active_slack_subscriptions().values_list("user_id", flat=True))
     return render(request, "team.html", {"form": form, "roles": JobRole.objects.all(), "colors": JobRole.COLORS,
         "registrations": PendingRegistration.objects.select_related("user__job__role").order_by("pk"),
-        "slack_available": bool(settings.SLACK_BOT_TOKEN and settings.SLACK_REMINDER_KEY),
-        "members": User.objects.filter(pending_registration__isnull=True).select_related("job__role", "slacksubscription").prefetch_related("approval_roles").order_by("-is_active","first_name","username")})
+        "slack_test_members": slack_test_members,
+        "members": User.objects.filter(pending_registration__isnull=True).select_related("job__role").prefetch_related("approval_roles").order_by("-is_active","first_name","username")})
 
 
 @admin
@@ -384,10 +392,7 @@ def team(request):
 def send_member_slack_test(request, pk):
     if not settings.SLACK_BOT_TOKEN or not settings.SLACK_REMINDER_KEY:
         return HttpResponseBadRequest("Slack reminders are unavailable.")
-    subscription = get_object_or_404(
-        SlackSubscription.objects.select_related("user"),
-        user_id=pk, user__is_active=True, user__pending_registration__isnull=True, enabled=True,
-    )
+    subscription = get_object_or_404(active_slack_subscriptions().select_related("user"), user_id=pk)
     member_name = name(subscription.user)
     if send_test_reminder(
         subscription.member_id, (member_name,), footer="Sample reminder from Scale Up Vacation Tracker.",

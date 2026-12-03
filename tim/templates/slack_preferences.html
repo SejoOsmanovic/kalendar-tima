@@ -13,6 +13,9 @@
   {% elif subscription %}
     <p>Connected Slack member ID <strong>{{ subscription.member_id }}</strong></p>
     <p>Reminders are {% if receiving_reminders %}on{% else %}paused{% endif %}.</p>
+    {% if primary_admin %}
+    <p>Slack reminders stay on for the main administrator.</p>
+    {% else %}
     <form method="post">
       {% csrf_token %}
       {% if receiving_reminders %}
@@ -21,6 +24,7 @@
         <button name="action" value="enable">Turn on reminders</button>
       {% endif %}
     </form>
+    {% endif %}
   {% else %}
     {% if waiting_for_code or code_form.errors %}
       <form method="post">

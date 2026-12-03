@@ -112,6 +112,7 @@ def preferences(request):
 
     configured = bool(settings.SLACK_BOT_TOKEN and settings.SLACK_REMINDER_KEY)
     subscription = SlackSubscription.objects.filter(user=user).first()
+    primary_admin = bool(subscription and user.is_staff and subscription.member_id == settings.SLACK_RECIPIENT_ID)
     member_form = SlackMemberForm()
     code_form = SlackCodeForm()
     if request.method == "POST":
@@ -121,6 +122,9 @@ def preferences(request):
         if subscription:
             if action not in ("enable", "disable"):
                 return HttpResponseBadRequest("Choose whether to receive Slack reminders.")
+            if primary_admin and action == "disable":
+                messages.info(request, "Slack reminders stay on for the main administrator.")
+                return redirect("slack_preferences")
             subscription.enabled = action == "enable"
             if subscription.enabled and not user.is_staff and not roles:
                 subscription.team_overview = True
@@ -154,7 +158,8 @@ def preferences(request):
     return render(request, "slack_preferences.html", {
         "configured": configured,
         "subscription": subscription,
-        "receiving_reminders": bool(
+        "primary_admin": primary_admin,
+        "receiving_reminders": primary_admin or bool(
             subscription and subscription.enabled and (user.is_staff or roles or subscription.team_overview)
         ),
         "roles": roles,

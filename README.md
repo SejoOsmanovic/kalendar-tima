@@ -28,7 +28,7 @@ The web service applies migrations at startup. Use `docker compose down` to stop
 - Select a date to see each absent member, their job role and the type of leave. Member and role filters persist when you change months.
 - Choose **Request time off** and enter dates in your preferred format. The default is MM/DD/YYYY. Choose **My preferences** to switch to DD.MM.YYYY.. Leave **To** blank for a single day. Ranges include weekends, holidays and both endpoints, up to 366 days.
 - Select a date and use **Add Sick Day**, **Add Holiday**, or **Other entry** under **Day details** to record leave for selected members or all active accounts. **New entry** also lets you create and color custom entry types.
-- Administrators can double-click a date to choose an entry type directly from the calendar.
+- Double-click a calendar date to choose the type of entry or time-off request. The form opens with that date selected.
 - **Manage holidays** shows the team's scheduled holidays by year. Administrators can edit or remove a holiday for its whole group or one member. Group edits can preserve each member's pay status. Team members can request Days off and Sick Day.
 - **Add multiple holidays** assigns a list to all active team members. Enter one date per line and separate the optional name with a comma or a tab. The save checks for calendar conflicts and keeps equivalent existing holiday entries.
 - Approval and calendar entries are saved together. If a member already has an entry on an included date, the entire change is canceled. Only the first decision on a pending request is accepted.
@@ -118,7 +118,7 @@ The test run uses a fictional absence on the next weekday so you can preview the
 
 Approved members can connect their Slack account in **My preferences → Slack reminders**. Copy the Slack member ID from your profile and confirm the code sent by the bot. Full administrators and team members who opt in to the team overview receive the whole team's Days off. Team leads receive Days off only for the job roles assigned to them in **Approval permissions**. When a role-only subscriber loses approval access, they can explicitly turn on the team overview in their preferences.
 
-The original recipient from `SLACK_RECIPIENT_ID` can connect the same Slack profile to apply their current app permissions to that destination. A connected profile's pause switch applies to that destination, including the original receiver. The same bot and GitHub workflow serve every connected account.
+The main administrator's reminders stay on for the Slack account configured with `SLACK_RECIPIENT_ID`. If that Slack account is linked in the app, its current access determines which reminders it receives. Other linked members can pause their own reminders in **My preferences**.
 
 ## Running checks
 

@@ -198,7 +198,7 @@ class SlackReminderTests(TestCase):
         editor_lead = User.objects.create_user("editor-lead")
         worker = User.objects.create_user("ordinary-member")
         former_lead = User.objects.create_user("former-lead")
-        SlackSubscription.objects.create(user=full_admin, member_id="UOWNER1")
+        SlackSubscription.objects.create(user=full_admin, member_id="UOWNER1", enabled=False)
         SlackSubscription.objects.create(user=editor_lead, member_id="ULEAD1")
         SlackSubscription.objects.create(user=worker, member_id="UWORKER1", team_overview=True)
         SlackSubscription.objects.create(user=former_lead, member_id="UFORMER1")
@@ -235,8 +235,8 @@ class SlackReminderTests(TestCase):
             self.assertIn("Video editor", summaries["ULEAD1"])
             self.assertIn("Media buyer", summaries["ULEAD1"])
 
-    def test_paused_linked_legacy_account_does_not_receive_a_fallback(self):
-        owner = User.objects.create_user("owner", is_staff=True)
+    def test_paused_primary_recipient_without_full_admin_access_does_not_receive_a_fallback(self):
+        owner = User.objects.create_user("owner")
         SlackSubscription.objects.create(user=owner, member_id="UOWNER1", enabled=False)
         self.add_day("ana", "free")
         with patch("tim.slack_reminders.timezone.now", return_value=self.friday_afternoon):

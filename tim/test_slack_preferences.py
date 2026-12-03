@@ -42,6 +42,18 @@ class SlackPreferencesTests(TestCase):
         subscription.refresh_from_db()
         self.assertFalse(subscription.enabled)
 
+    @override_settings(SLACK_RECIPIENT_ID="UMAIN1")
+    def test_main_administrator_reminders_stay_on(self):
+        administrator = User.objects.create_user("main-admin", is_staff=True)
+        subscription = SlackSubscription.objects.create(user=administrator, member_id="UMAIN1")
+        self.client.force_login(administrator)
+        page = self.client.get(self.url)
+        self.assertContains(page, "Slack reminders stay on for the main administrator.")
+        self.assertNotContains(page, "Pause reminders")
+        self.assertRedirects(self.client.post(self.url, {"action": "disable"}), self.url)
+        subscription.refresh_from_db()
+        self.assertTrue(subscription.enabled)
+
     def test_a_code_cannot_be_reused_from_another_account_or_after_attempt_limit(self):
         self.client.post(self.url, {"action": "send_code", "member_id": "ULEAD1"})
         code = re.search(r"code is ([0-9]{8})", self.send.call_args.args[0])[1]

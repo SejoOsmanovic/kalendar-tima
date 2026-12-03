@@ -108,15 +108,21 @@ def send_test_reminder(recipient, names, *, footer="Fictional team data from Sca
     return True
 
 
+def active_slack_subscriptions():
+    return SlackSubscription.objects.filter(user__is_active=True, user__pending_registration__isnull=True).filter(
+        Q(enabled=True) | Q(member_id=settings.SLACK_RECIPIENT_ID, user__is_staff=True),
+    )
+
+
 def reminder_targets():
-    subscriptions = SlackSubscription.objects.filter(enabled=True, user__is_active=True).select_related("user")
+    subscriptions = active_slack_subscriptions().select_related("user")
     for subscription in subscriptions.order_by("pk"):
         yield subscription.member_id, subscription.user, subscription.team_overview
 
-    legacy = settings.SLACK_RECIPIENT_ID
-    # A linked account owns this destination even after reminders or approval access are turned off.
-    if re.fullmatch(SLACK_MEMBER_ID_PATTERN, legacy) and not SlackSubscription.objects.filter(member_id=legacy).exists():
-        yield legacy, None, True
+    primary = settings.SLACK_RECIPIENT_ID
+    # Once connected, the app account's current access applies to this destination.
+    if re.fullmatch(SLACK_MEMBER_ID_PATTERN, primary) and not SlackSubscription.objects.filter(member_id=primary).exists():
+        yield primary, None, True
 
 
 def send_next_workday_reminders(request):
