@@ -1,7 +1,7 @@
 from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 from . import views
-from . import google_login, slack_preferences, slack_reminders
+from . import google_login, holidays, slack_preferences, slack_reminders
 from .forms import TeamLogin
 
 urlpatterns = [
@@ -23,6 +23,8 @@ urlpatterns = [
     path("trazi/", views.ask, name="ask"),
     path("unos/", views.entry, name="entry"),
     path("unos/vrsta/<int:pk>/boja/", views.type_color, name="type_color"),
+    path("holidays/", holidays.holiday_list, name="holidays"),
+    path("holidays/<int:pk>/edit/", holidays.edit_holiday, name="edit_holiday"),
     path("moji/", views.mine, name="mine"),
     path("moji/<int:pk>/procitano/", views.acknowledge, name="acknowledge"),
     path("moji/<int:pk>/povuci/", views.withdraw, name="withdraw"),

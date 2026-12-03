@@ -27,7 +27,8 @@ The web service applies migrations at startup. Use `docker compose down` to stop
 
 - Select a date to see each absent member, their job role and the type of leave. Member and role filters persist when you change months.
 - Choose **Request time off** and enter dates in your preferred format. The default is MM/DD/YYYY. Choose **My preferences** to switch to DD.MM.YYYY.. Leave **To** blank for a single day. Ranges include weekends, holidays and both endpoints, up to 366 days.
-- **New entry** records leave directly for selected members or all currently active accounts, including administrators. You can also create entry types and choose their colors.
+- Select a date and use **Add Sick Day**, **Add Holiday**, or **Other entry** under **Day details** to record leave for selected members or all active accounts. **New entry** also lets you create and color custom entry types.
+- **Manage holidays** shows the team's scheduled holidays by year. Administrators can add them from the calendar or the holiday list, and edit or remove a holiday for its whole group or one member. Team members can request Days off and Sick Day.
 - Approval and calendar entries are saved together. If a member already has an entry on an included date, the entire change is canceled. Only the first decision on a pending request is accepted.
 - Archiving an account disables access and withdraws pending requests while preserving calendar entries and decision history.
 
@@ -81,9 +82,9 @@ New Google users review or complete the first and last names suggested by Google
 
 ## Annual leave balances
 
-Administrators use **Team → Annual leave balance → Set annual allowance** to assign totals per person and calendar year. The form suggests 5 Days off and 5 Sick days; nothing is granted until an administrator saves it. Holiday allowance is entered separately. Employees use **My balance**; scoped approvers may view balances of members in their assigned roles but cannot edit allowances.
+Administrators use **Team → Annual leave balance → Edit** on each card to update that allowance for the selected person and year. The first save for a year starts with 5 Days off, 5 Sick days, and 0 Holidays and applies the edited total. Employees use **My balance**. Scoped approvers can view balances of members in their assigned roles.
 
-Days off combines historical Day off and Vacation entries. Existing custom types named Sick day/Sick days are classified as sick leave while retaining their calendar color. New requests offer Days off or Sick days. Only Monday–Friday calendar entries consume allowance, regardless of PTO; holidays use their own category. Today and earlier dates are used, future approved dates are reserved. Pending, declined and withdrawn requests do not consume days. Undoing/deleting an approved request restores its days. Cross-year periods are split by date. There is no automatic carry-over or hard approval limit: excess usage is displayed as a negative remaining balance. Allowance edits replace annual totals and do not create calendar entries.
+Days off combines historical Day off and Vacation entries. The calendar shows sick leave under **Sick Day** and uses the configured Sick Day color. Only Monday–Friday calendar entries consume allowance, regardless of PTO. Holidays use their own category. Today and earlier dates are used, and future approved dates are reserved. Pending, declined and withdrawn requests do not consume days. Undoing or deleting an approved request restores its days. Cross-year periods are split by date, and each year has its own allowance. Administrators can approve leave beyond the allowance. Excess usage appears as a negative remaining balance. Allowance edits replace annual totals.
 
 ## Slack days off reminders
 

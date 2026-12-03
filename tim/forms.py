@@ -3,7 +3,8 @@ from datetime import datetime
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import User
-from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference
+from django.db.models import Q
+from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_day_name
 
 
 DATE_FORMATS = ("%d.%m.%Y.", "%d.%m.%Y")
@@ -18,6 +19,11 @@ class AllowanceSettings(forms.Form):
     days_off = forms.IntegerField(label="Days off", min_value=0, max_value=366, initial=5)
     sick_days = forms.IntegerField(label="Sick days", min_value=0, max_value=366, initial=5)
     holidays = forms.IntegerField(label="Holidays", min_value=0, max_value=366, initial=0)
+
+    def __init__(self, *args, category=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if category is not None:
+            self.fields = {key: self.fields[key] for key in ("year", category)}
 
 
 class Period(forms.Form):
@@ -71,13 +77,34 @@ class Entry(Period):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["kind"].choices = KINDS + [(f"custom-{pk}", name) for pk, name in EntryType.objects.values_list("pk", "name")
-            if name.strip().casefold() not in {"sick day", "sick days"}]
+            if not is_sick_day_name(name)]
 
     def clean(self):
         data = super().clean()
         if data.get("scope") == "selected" and not data.get("workers"):
             self.add_error("workers", "Select at least one team member.")
         return data
+
+
+class HolidayEdit(Entry):
+    is_paid = forms.TypedChoiceField(
+        label="Pay status",
+        choices=[("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")],
+        coerce=lambda value: value == "true", empty_value=None, required=False,
+    )
+
+    def __init__(self, *args, member_ids, individual=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields = {key: self.fields[key] for key in ("start", "holiday_name", "is_paid", "workers")}
+        self.fields["start"].label = "Date"
+        workers = self.fields["workers"]
+        workers.label = "Team members"
+        workers.required = True
+        eligible = Q(pk__in=member_ids)
+        if not individual:
+            eligible |= Q(is_active=True, pending_registration__isnull=True)
+        workers.queryset = User.objects.filter(eligible).order_by("first_name", "username")
+        workers.disabled = individual
 
 
 class RoleSelection(forms.Form):

@@ -1,0 +1,103 @@
+from datetime import date
+
+from django.contrib import messages
+from django.db import IntegrityError, transaction
+from django.http import HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
+from django.views.decorators.http import require_http_methods, require_safe
+
+from .forms import HolidayEdit
+from .models import Day
+from .views import admin, date_style, insert_days
+
+
+def manual_holidays():
+    return Day.objects.filter(kind="holiday", source__isnull=True)
+
+
+@admin
+@require_safe
+def holiday_list(request):
+    today = timezone.localdate()
+    try:
+        year_start = date(int(request.GET.get("year", today.year)), 1, 1)
+    except (ValueError, OverflowError):
+        return HttpResponseBadRequest("Invalid year.")
+
+    groups = {}
+    entries = manual_holidays().filter(date__year=year_start.year).select_related("worker").order_by(
+        "date", "holiday_name", "worker__first_name", "worker__username",
+    )
+    for entry in entries:
+        key = (entry.date, entry.holiday_name, entry.is_paid)
+        groups.setdefault(key, []).append(entry)
+    add_date = today if year_start.year == today.year else year_start
+    return render(request, "holidays.html", {
+        "year": year_start.year, "groups": groups.values(),
+        "add_url": reverse("entry", query={"datum": add_date.isoformat(), "vrsta": "holiday", "from": "holidays"}),
+    })
+
+
+def holiday_version(entries):
+    snapshot = [(entry.pk, entry.worker_id, entry.date.isoformat(), entry.holiday_name, entry.is_paid) for entry in entries]
+    return salted_hmac("tracker-holiday-edit", repr(snapshot), algorithm="sha256").hexdigest()
+
+
+@admin
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def edit_holiday(request, pk):
+    holiday = get_object_or_404(manual_holidays(), pk=pk)
+    individual = request.GET.get("member") == "1"
+    group = manual_holidays().filter(pk=pk) if individual else manual_holidays().filter(
+        date=holiday.date, holiday_name=holiday.holiday_name, is_paid=holiday.is_paid,
+    )
+    entries = list((group.select_for_update() if request.method == "POST" else group).order_by("pk"))
+    version = holiday_version(entries)
+    list_url = reverse("holidays", query={"year": holiday.date.year})
+    if not entries or (request.method == "POST" and request.POST.get("version") != version):
+        messages.error(request, "This holiday changed. Open it again to see the latest entries.")
+        return redirect(list_url)
+
+    member_ids = [entry.worker_id for entry in entries]
+    initial = {
+        "start": holiday.date.isoformat(), "holiday_name": holiday.holiday_name,
+        "is_paid": {None: "", True: "true", False: "false"}[holiday.is_paid], "workers": member_ids,
+    }
+    form = HolidayEdit(
+        request.POST if request.method == "POST" else None, initial=initial,
+        date_style=date_style(request.user), member_ids=member_ids, individual=individual,
+    )
+    if request.method == "POST":
+        action = request.POST.get("action")
+        saved_entries = Day.objects.filter(pk__in=[entry.pk for entry in entries])
+        if action == "delete":
+            saved_entries.delete()
+            messages.success(request, "Holiday deleted.")
+            return redirect(list_url)
+        if action != "save":
+            return HttpResponseBadRequest("Choose whether to save or delete the holiday.")
+        if form.is_valid():
+            data = form.cleaned_data
+            workers = list(data["workers"])
+            selected_ids = [worker.pk for worker in workers]
+            added_workers = [worker for worker in workers if worker.pk not in member_ids]
+            start, holiday_name, paid = data["start"], data["holiday_name"], data["is_paid"]
+            try:
+                with transaction.atomic():
+                    saved_entries.exclude(worker_id__in=selected_ids).delete()
+                    saved_entries.filter(worker_id__in=selected_ids).update(date=start, holiday_name=holiday_name, is_paid=paid)
+                    insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=paid)
+            except IntegrityError:
+                form.add_error(None, "A selected member already has an absence on that date. The holiday was not changed.")
+            else:
+                messages.success(request, "Holiday saved.")
+                return redirect(reverse("holidays", query={"year": start.year}))
+
+    return render(request, "holiday_edit.html", {
+        "holiday": holiday, "member_count": len(entries), "individual": individual,
+        "list_url": list_url, "version": version, "form": form,
+    })

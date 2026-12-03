@@ -17,12 +17,13 @@ from django.views.decorators.http import require_POST
 
 from .forms import Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
 from .models import Day, KINDS, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
-from .models import AnnualAllowance, SlackSubscription
+from .models import AnnualAllowance, SICK_DAY_LABEL, SlackSubscription, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
 from .slack_reminders import send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
+ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
 
 
 def reviewable_requests(user):
@@ -102,19 +103,31 @@ def leave_balance(request, pk=None):
     allowance = AnnualAllowance.objects.filter(worker=member, year=year).first()
     initial = {"year": year}
     if allowance:
-        initial.update({key: getattr(allowance, key) for key in ("days_off", "sick_days", "holidays")})
-    form = AllowanceSettings(request.POST if request.method == "POST" else None, initial=initial)
+        initial.update({key: getattr(allowance, key) for key in ALLOWANCE_FIELDS})
+    submitted = None
     if request.method == "POST":
         if not request.user.is_staff:
             raise PermissionDenied
-        if form.is_valid():
-            data = form.cleaned_data.copy()
+        category = request.POST.get("category")
+        if category is not None and category not in ALLOWANCE_FIELDS:
+            return HttpResponseBadRequest("Choose a valid allowance category.")
+        submitted = AllowanceSettings(request.POST, category=category)
+        if submitted.is_valid():
+            data = submitted.cleaned_data.copy()
             saved_year = data.pop("year")
             AnnualAllowance.objects.update_or_create(worker=member, year=saved_year, defaults=data)
             messages.success(request, "Annual allowance saved.")
-            return redirect(reverse("member_balance", args=[member.pk]) + f"?year={saved_year}")
-    return render(request, "balance.html", {"member": member, "year": year, "form": form,
-        "balance_rows": balances(member, year),
+            return redirect(reverse("member_balance", args=[member.pk], query={"year": saved_year}))
+
+    balance_rows = balances(member, year)
+    if request.user.is_staff:
+        current = AllowanceSettings(initial=initial)
+        for row in balance_rows:
+            category = row["field"]
+            form = submitted if submitted is not None and category in submitted.fields else current
+            row["allowance_input"] = form[category]
+    return render(request, "balance.html", {"member": member, "year": year, "form": submitted,
+        "balance_rows": balance_rows,
         "history": Day.objects.filter(worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"]).order_by("date")})
 
 
@@ -129,6 +142,13 @@ def calendar_view(request):
         role = int(request.GET.get("rola") or 0)
     except (ValueError, OverflowError):
         return HttpResponseBadRequest("Invalid date or filter.")
+    entry_types = list(EntryType.objects.all())
+    sick_types = [entry_type for entry_type in entry_types if is_sick_day_name(entry_type.name)]
+    sick_type = next(
+        (entry_type for entry_type in sick_types if entry_type.name.strip().casefold() == SICK_DAY_LABEL.casefold()),
+        sick_types[0] if sick_types else None,
+    )
+    sick_badge = sick_type.badge_class if sick_type else "sick"
     dates = list(Calendar().itermonthdates(selected.year, selected.month))
     rows = Day.objects.filter(date__range=(dates[0], dates[-1])).select_related("worker__job__role", "entry_type").order_by("worker__first_name", "worker__username")
     if person:
@@ -137,6 +157,7 @@ def calendar_view(request):
         rows = rows.filter(worker__job__role_id=role)
     days = defaultdict(list)
     for row in rows:
+        row.calendar_badge = sick_badge if row.kind == "sick" else row.badge_class
         days[row.date].append(row)
     cells = []
     for day in dates:
@@ -144,14 +165,23 @@ def calendar_view(request):
         kinds = set()
         for row in day_rows:
             show_pto = row.is_paid is True and (request.user.is_staff or row.worker_id == request.user.pk)
-            kinds.add((row.badge_class, row.label, show_pto))
+            kinds.add((row.calendar_badge, row.label, show_pto))
         cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows)})
+    legend = [(sick_badge if kind == "sick" else kind, label) for kind, label in KINDS]
+    legend += [(entry_type.badge_class, entry_type.name) for entry_type in entry_types
+               if not is_sick_day_name(entry_type.name)]
+    entry_shortcuts = []
+    if request.user.is_staff:
+        query = {"datum": selected.isoformat(), "osoba": person}
+        entry_shortcuts = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in (
+            ("sick", f"Add {SICK_DAY_LABEL}"), ("holiday", "Add Holiday"), ("free", "Other entry"),
+        )]
     first = selected.replace(day=1)
     return render(request, "calendar.html", {"selected": selected, "today": today, "month": MONTHS[selected.month-1],
         "prev": (first-timedelta(days=1)).replace(day=1), "next": (first+timedelta(days=32)).replace(day=1),
         "people": User.objects.filter(pending_registration__isnull=True).order_by("first_name","username"), "person": person, "cells": cells,
         "roles": JobRole.objects.all(), "role": role, "rows": days[selected],
-        "legend": KINDS + [(t.badge_class, t.name) for t in EntryType.objects.all()]})
+        "legend": legend, "entry_shortcuts": entry_shortcuts})
 
 
 def insert_days(workers, start, end, kind, source=None, holiday_name="", entry_type_id=None, *, is_paid):
@@ -179,7 +209,8 @@ def type_color(request, pk):
     entry_type.color = color
     entry_type.save(update_fields=["color"])
     messages.success(request, f"Color saved for {entry_type.name}.")
-    return redirect(reverse("entry", query={"datum": request.POST.get("datum", ""), "vrsta": f"custom-{pk}"}))
+    kind = "sick" if is_sick_day_name(entry_type.name) else f"custom-{pk}"
+    return redirect(reverse("entry", query={"datum": request.POST.get("datum", ""), "vrsta": kind}))
 
 
 @admin
@@ -191,7 +222,7 @@ def entry(request):
             messages.error(request, "Choose a color from the list.")
         elif not label or len(label) > 60:
             messages.error(request, "Enter a type name of up to 60 characters.")
-        elif label.casefold() in {text.casefold() for _, text in KINDS} | {"sick day", "day off", "vacation"}:
+        elif is_sick_day_name(label) or label.casefold() in {text.casefold() for _, text in KINDS} | {"day off", "vacation"}:
             messages.error(request, "An entry type with this name already exists.")
         else:
             try:
@@ -203,8 +234,10 @@ def entry(request):
                 messages.success(request, "The new type is selected for this entry.")
                 return redirect(reverse("entry", query={"datum": request.GET.get("datum", ""), "vrsta": f"custom-{entry_type.pk}"}))
         return redirect(reverse("entry", query={"datum": request.GET.get("datum", "")}))
-    form = Entry(request.POST if request.method == "POST" else None, date_style=date_style(request.user),
-                 initial={"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")})
+    initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
+    if "osoba" in request.GET:
+        initial.update(scope="selected", workers=[request.GET["osoba"]])
+    form = Entry(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial=initial)
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
@@ -217,6 +250,8 @@ def entry(request):
             form.add_error(None, "A selected member already has an absence on one of these dates. No entries were saved.")
         else:
             messages.success(request, "Entry saved.")
+            if data["kind"] == "holiday" and request.GET.get("from") == "holidays":
+                return redirect(reverse("holidays", query={"year": data["start"].year}))
             return redirect("/?dan="+data["start"].isoformat())
     return render(request, "form.html", {"form": form, "colors": JobRole.COLORS, "entry_types": EntryType.objects.all(),
                                          "title": "New calendar entry", "button": "Save entry"})

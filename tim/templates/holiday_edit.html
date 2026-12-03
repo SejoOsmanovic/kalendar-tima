@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="{{ list_url }}">← Holidays</a></p>
+<h1>Edit holiday</h1>
+<p>{{ holiday.holiday_name|default:"Holiday" }} · {{ holiday.date|date:date_format }} ·
+  {% if individual %}{{ holiday.worker.get_full_name|default:holiday.worker.username }}{% else %}{{ member_count }} team member{{ member_count|pluralize }}{% endif %}
+</p>
+<form method="post" class="panel pad narrow">
+  {% csrf_token %}
+  <input type="hidden" name="version" value="{{ version }}">
+  {{ form.as_p }}
+  <div class="actions">
+    <button name="action" value="save">Save holiday</button>
+    <a href="{{ list_url }}">Cancel</a>
+  </div>
+</form>
+<details class="panel pad narrow">
+  <summary>Delete holiday</summary>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="version" value="{{ version }}">
+    <p>Remove this holiday on {{ holiday.date|date:date_format }} for
+      {% if individual %}{{ holiday.worker.get_full_name|default:holiday.worker.username }}{% else %}{{ member_count }} team member{{ member_count|pluralize }}{% endif %}?
+    </p>
+    <button name="action" value="delete">Confirm deletion</button>
+  </form>
+</details>
+{% endblock %}

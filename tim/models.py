@@ -1,9 +1,14 @@
 from django.contrib.auth.models import User
 from django.db import models
 
-LEAVE = [("free", "Days off"), ("sick", "Sick days")]
+SICK_DAY_LABEL = "Sick Day"
+LEAVE = [("free", "Days off"), ("sick", SICK_DAY_LABEL)]
 KINDS = LEAVE + [("holiday", "Holiday"), ("closed", "Company closure")]
 STATES = [("pending", "Pending"), ("approved", "Approved"), ("rejected", "Declined"), ("withdrawn", "Withdrawn")]
+
+
+def is_sick_day_name(name):
+    return name.strip().casefold() in {"sick day", "sick days"}
 
 
 class DatePreference(models.Model):
@@ -98,6 +103,8 @@ class Day(models.Model):
 
     @property
     def label(self):
+        if self.kind == "sick":
+            return SICK_DAY_LABEL
         if self.entry_type_id:
             return self.entry_type.name
         if self.kind == "holiday" and self.holiday_name:

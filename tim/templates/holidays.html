@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="top">
+  <h1>Holidays</h1>
+  <div class="actions">
+    <a class="button light" href="{% url 'calendar' %}">Calendar</a>
+    <a class="button" href="{{ add_url }}">Add Holiday</a>
+  </div>
+</div>
+<form method="get" class="actions">
+  <label>Year <input type="number" name="year" min="1" max="9999" value="{{ year|stringformat:'d' }}" required></label>
+  <button class="light">Show year</button>
+</form>
+<section class="panel pad">
+  {% for group in groups %}
+  {% with first=group.0 %}
+  <article class="record holiday-record">
+    <div>
+      <h2>{{ first.holiday_name|default:"Holiday" }}</h2>
+      <p>{{ first.date|date:date_format }} · {% include "pay_status.html" with paid=first.is_paid %}</p>
+    </div>
+    <a class="button light" href="{% url 'edit_holiday' first.pk %}">Edit holiday</a>
+    <details>
+      <summary>{{ group|length }} team member{{ group|length|pluralize }}</summary>
+      <ul class="holiday-members">
+        {% for day in group %}
+        {% with member=day.worker.get_full_name|default:day.worker.username %}
+        <li>{{ member }}{% if not day.worker.is_active %} (archived){% endif %} ·
+          <a href="{% url 'edit_holiday' day.pk %}?member=1" aria-label="Edit holiday for {{ member }}">Edit</a>
+        </li>
+        {% endwith %}
+        {% endfor %}
+      </ul>
+    </details>
+  </article>
+  {% endwith %}
+  {% empty %}
+  <p>No holidays scheduled for {{ year|stringformat:'d' }}.</p>
+  {% endfor %}
+</section>
+{% endblock %}

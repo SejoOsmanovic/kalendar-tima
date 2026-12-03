@@ -3,10 +3,11 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
+from django.urls import reverse
 
 from .balances import balances
 from .forms import Ask
-from .models import AnnualAllowance, Day, JobRole, LeaveRequest, MemberRole
+from .models import AnnualAllowance, Day, EntryType, JobRole, LeaveRequest, MemberRole
 
 
 class AnnualBalanceTests(TestCase):
@@ -48,6 +49,31 @@ class AnnualBalanceTests(TestCase):
         self.assertEqual(AnnualAllowance.objects.get(worker=self.worker, year=2027).days_off, 10)
         self.assertEqual(self.client.get("/balances/?year=invalid").status_code, 400)
 
+    @patch("tim.balances.timezone.localdate", return_value=date(2026, 12, 3))
+    def test_each_balance_card_saves_only_its_annual_allowance(self, today):
+        Day.objects.create(worker=self.worker, date=date(2026, 12, 2), kind="sick")
+        self.client.force_login(self.admin)
+        url = reverse("member_balance", args=[self.worker.pk], query={"year": 2026})
+        page = self.client.get(url)
+        for category in ("days_off", "sick_days", "holidays"):
+            self.assertContains(page, f'name="category" value="{category}"')
+
+        for category, value in (("days_off", 6), ("sick_days", 7), ("holidays", 4)):
+            payload = {"year": 2026, "category": category, "days_off": 99, "sick_days": 99, "holidays": 99}
+            payload[category] = value
+            self.assertRedirects(self.client.post(url, payload), url)
+        self.allowance.refresh_from_db()
+        self.assertEqual((self.allowance.days_off, self.allowance.sick_days, self.allowance.holidays), (6, 7, 4))
+        self.assertEqual(balances(self.worker, 2026)[1]["remaining"], 6)
+        self.assertEqual(Day.objects.filter(worker=self.worker).count(), 1)
+
+        invalid = self.client.post(url, {"year": 2026, "category": "sick_days", "sick_days": -1})
+        self.assertContains(invalid, 'class="balance-editor" open')
+        self.assertEqual(AnnualAllowance.objects.get(pk=self.allowance.pk).sick_days, 7)
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(reverse("my_balance")), "balance-editor")
+        self.assertEqual(self.client.post(url, {"year": 2026, "category": "sick_days", "sick_days": 10}).status_code, 403)
+
     def test_cross_year_request_and_withdrawal(self):
         self.client.force_login(self.worker)
         self.client.post("/trazi/", {"kind":"free", "start":"12/31/2026", "end":"01/04/2027"})
@@ -65,7 +91,6 @@ class AnnualBalanceTests(TestCase):
     def test_existing_custom_sick_days_keep_their_color_and_count(self):
         from importlib import import_module
         from django.apps import apps
-        from .models import EntryType
         entry_type = EntryType.objects.create(name="Sick days", color="pink")
         day = Day.objects.create(worker=self.worker, date=date(2026,11,24), kind="custom", entry_type=entry_type)
         import_module("tim.migrations.0017_classify_existing_sick_days").classify_sick_days(apps, None)
@@ -94,4 +119,51 @@ class AnnualBalanceTests(TestCase):
         self.assertEqual(balances(self.worker,2026)[1]["remaining"],3)
         self.client.post(f"/zahtjevi/{item.pk}/delete/", {"status":"approved","revision":"0"})
         self.assertEqual(balances(self.worker,2026)[1]["remaining"],4)
-        self.assertEqual(list(Ask().fields["kind"].choices), [("free","Days off"),("sick","Sick days")])
+        self.assertEqual(list(Ask().fields["kind"].choices), [("free", "Days off"), ("sick", "Sick Day")])
+
+
+class CalendarEntryTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("owner", is_staff=True)
+        self.worker = User.objects.create_user("member")
+
+    def test_admin_can_open_a_prefilled_entry_for_the_selected_date(self):
+        self.client.force_login(self.admin)
+        for day, label, kind in ((10, "Add Sick Day", "sick"), (11, "Add Holiday", "holiday")):
+            with self.subTest(kind=kind):
+                selected = date(2026, 12, day)
+                calendar = self.client.get(reverse("calendar", query={"dan": selected.isoformat(), "osoba": self.worker.pk}))
+                self.assertContains(calendar, label)
+                url = dict(calendar.context["entry_shortcuts"])[label]
+                form = self.client.get(url).context["form"]
+                self.assertEqual(form["kind"].value(), kind)
+                self.assertEqual(form["start"].value(), f"12/{day}/2026")
+                self.assertEqual(form["scope"].value(), "selected")
+                self.assertEqual(form["workers"].value(), [str(self.worker.pk)])
+                follow = self.client.post(url, {
+                    "kind": kind, "start": f"12/{day}/2026", "scope": "selected", "workers": [self.worker.pk],
+                    "is_paid": True, "holiday_name": "Team holiday",
+                }, follow=True)
+                self.assertContains(follow, "Entry saved.")
+                entry = Day.objects.get(worker=self.worker, date=selected)
+                self.assertEqual(entry.kind, kind)
+                self.assertTrue(entry.is_paid)
+                self.assertEqual(entry.holiday_name, "Team holiday" if kind == "holiday" else "")
+                self.assertIsNone(entry.source_id)
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(reverse("calendar")), "Add Sick Day")
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_calendar_uses_the_existing_sick_day_color_for_one_sick_day_label(self):
+        self.client.force_login(self.admin)
+        EntryType.objects.create(name="Sick Day", color="purple")
+        legacy = EntryType.objects.create(name="Sick days", color="pink")
+        selected = date(2026, 12, 10)
+        Day.objects.create(worker=self.worker, date=selected, kind="sick")
+        Day.objects.create(worker=self.admin, date=selected, kind="sick", entry_type=legacy)
+
+        page = self.client.get(reverse("calendar", query={"dan": selected.isoformat()}))
+        self.assertNotContains(page, "Sick days")
+        self.assertEqual([tag for tag in page.context["legend"] if tag[1] == "Sick Day"], [("custom role-purple", "Sick Day")])
+        cell = next(cell for cell in page.context["cells"] if cell["date"] == selected)
+        self.assertEqual(cell["kinds"], [("custom role-purple", "Sick Day", False)])
