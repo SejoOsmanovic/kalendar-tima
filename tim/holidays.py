@@ -32,11 +32,13 @@ def holiday_list(request):
         "date", "holiday_name", "worker__first_name", "worker__username",
     )
     for entry in entries:
-        key = (entry.date, entry.holiday_name, entry.is_paid)
+        key = (entry.date, entry.holiday_name)
         groups.setdefault(key, []).append(entry)
     add_date = today if year_start.year == today.year else year_start
     return render(request, "holidays.html", {
-        "year": year_start.year, "groups": groups.values(),
+        "year": year_start.year,
+        "groups": [{"entries": entries, "mixed_pay": len({entry.is_paid for entry in entries}) > 1}
+                   for entries in groups.values()],
         "add_url": reverse("entry", query={"datum": add_date.isoformat(), "vrsta": "holiday", "from": "holidays"}),
     })
 
@@ -53,7 +55,7 @@ def edit_holiday(request, pk):
     holiday = get_object_or_404(manual_holidays(), pk=pk)
     individual = request.GET.get("member") == "1"
     group = manual_holidays().filter(pk=pk) if individual else manual_holidays().filter(
-        date=holiday.date, holiday_name=holiday.holiday_name, is_paid=holiday.is_paid,
+        date=holiday.date, holiday_name=holiday.holiday_name,
     )
     entries = list((group.select_for_update() if request.method == "POST" else group).order_by("pk"))
     version = holiday_version(entries)
@@ -63,9 +65,11 @@ def edit_holiday(request, pk):
         return redirect(list_url)
 
     member_ids = [entry.worker_id for entry in entries]
+    pay_statuses = {entry.is_paid for entry in entries}
+    pay_choice = "keep" if len(pay_statuses) > 1 else {None: "", True: "true", False: "false"}[entries[0].is_paid]
     initial = {
         "start": holiday.date.isoformat(), "holiday_name": holiday.holiday_name,
-        "is_paid": {None: "", True: "true", False: "false"}[holiday.is_paid], "workers": member_ids,
+        "is_paid": pay_choice, "workers": member_ids,
     }
     form = HolidayEdit(
         request.POST if request.method == "POST" else None, initial=initial,
@@ -85,12 +89,15 @@ def edit_holiday(request, pk):
             workers = list(data["workers"])
             selected_ids = [worker.pk for worker in workers]
             added_workers = [worker for worker in workers if worker.pk not in member_ids]
-            start, holiday_name, paid = data["start"], data["holiday_name"], data["is_paid"]
+            start, holiday_name = data["start"], data["holiday_name"]
+            changes = {"date": start, "holiday_name": holiday_name}
+            if data["is_paid"] != "keep":
+                changes["is_paid"] = {"": None, "true": True, "false": False}[data["is_paid"]]
             try:
                 with transaction.atomic():
                     saved_entries.exclude(worker_id__in=selected_ids).delete()
-                    saved_entries.filter(worker_id__in=selected_ids).update(date=start, holiday_name=holiday_name, is_paid=paid)
-                    insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=paid)
+                    saved_entries.filter(worker_id__in=selected_ids).update(**changes)
+                    insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=changes.get("is_paid"))
             except IntegrityError:
                 form.add_error(None, "A selected member already has an absence on that date. The holiday was not changed.")
             else:

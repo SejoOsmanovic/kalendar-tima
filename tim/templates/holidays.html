@@ -13,19 +13,22 @@
 </form>
 <section class="panel pad">
   {% for group in groups %}
-  {% with first=group.0 %}
+  {% with first=group.entries.0 %}
   <article class="record holiday-record">
     <div>
       <h2>{{ first.holiday_name|default:"Holiday" }}</h2>
-      <p>{{ first.date|date:date_format }} · {% include "pay_status.html" with paid=first.is_paid %}</p>
+      <p>{{ first.date|date:date_format }} ·
+        {% if group.mixed_pay %}Individual pay statuses{% else %}{% include "pay_status.html" with paid=first.is_paid %}{% endif %}
+      </p>
     </div>
     <a class="button light" href="{% url 'edit_holiday' first.pk %}">Edit holiday</a>
     <details>
-      <summary>{{ group|length }} team member{{ group|length|pluralize }}</summary>
+      <summary>{{ group.entries|length }} team member{{ group.entries|length|pluralize }}</summary>
       <ul class="holiday-members">
-        {% for day in group %}
+        {% for day in group.entries %}
         {% with member=day.worker.get_full_name|default:day.worker.username %}
         <li>{{ member }}{% if not day.worker.is_active %} (archived){% endif %} ·
+          {% if group.mixed_pay %}{% include "pay_status.html" with paid=day.is_paid %} · {% endif %}
           <a href="{% url 'edit_holiday' day.pk %}?member=1" aria-label="Edit holiday for {{ member }}">Edit</a>
         </li>
         {% endwith %}

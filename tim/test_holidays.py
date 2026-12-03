@@ -63,6 +63,24 @@ class HolidayManagementTests(TestCase):
         self.assertTrue(Day.objects.filter(worker=self.admin, date=keep.date, holiday_name=keep.holiday_name).exists())
         self.assertEqual(Day.objects.get(pk=unrelated.pk).date, self.holiday_date)
 
+    def test_moving_a_holiday_with_mixed_pto_preserves_each_members_pay_status(self):
+        paid, unpaid = self.holiday(self.first), self.holiday(self.second)
+        Day.objects.filter(pk=paid.pk).update(is_paid=True)
+        Day.objects.filter(pk=unpaid.pk).update(is_paid=False)
+        self.assertContains(self.client.get(self.list_url), "2 team members", count=1)
+        edit_url = reverse("edit_holiday", args=[paid.pk])
+        page = self.client.get(edit_url)
+        self.assertEqual(page.context["form"]["is_paid"].value(), "keep")
+        self.assertRedirects(self.client.post(edit_url, {
+            "version": page.context["version"], "action": "save", "start": "04/13/2027",
+            "holiday_name": "Spring holiday", "is_paid": "keep",
+            "workers": [self.first.pk, self.second.pk, self.admin.pk],
+        }), self.list_url)
+        moved = Day.objects.filter(date=date(2027, 4, 13), kind="holiday")
+        self.assertEqual(dict(moved.values_list("worker_id", "is_paid")), {
+            self.first.pk: True, self.second.pk: False, self.admin.pk: None,
+        })
+
     def test_member_edit_and_delete_leave_other_members_in_place(self):
         chosen = self.holiday(self.first)
         other = self.holiday(self.second)

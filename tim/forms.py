@@ -87,10 +87,11 @@ class Entry(Period):
 
 
 class HolidayEdit(Entry):
-    is_paid = forms.TypedChoiceField(
+    is_paid = forms.ChoiceField(
         label="Pay status",
-        choices=[("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")],
-        coerce=lambda value: value == "true", empty_value=None, required=False,
+        choices=[("keep", "Keep individual pay statuses"), ("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")],
+        help_text="If you keep individual pay statuses, added members start with an unspecified pay status.",
+        required=False,
     )
 
     def __init__(self, *args, member_ids, individual=False, **kwargs):
