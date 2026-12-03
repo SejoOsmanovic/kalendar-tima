@@ -1,6 +1,8 @@
 from datetime import date
 
 from django.contrib import messages
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -9,9 +11,9 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_safe
 
-from .forms import HolidayEdit
+from .forms import BulkHolidayForm, HolidayEdit
 from .models import Day
-from .views import admin, date_style, insert_days
+from .views import admin, date_style, insert_days, name
 
 
 def manual_holidays():
@@ -41,6 +43,59 @@ def holiday_list(request):
                    for entries in groups.values()],
         "add_url": reverse("entry", query={"datum": add_date.isoformat(), "vrsta": "holiday", "from": "holidays"}),
     })
+
+
+@transaction.atomic
+def assign_team_holidays(holidays, *, is_paid):
+    workers = User.objects.filter(is_active=True, pending_registration__isnull=True).only(
+        "id", "first_name", "last_name", "username",
+    ).order_by("pk")
+    members = {worker.pk: worker for worker in workers}
+    if not members:
+        raise ValidationError("There are no active team members.")
+    saved = set()
+    existing = Day.objects.select_for_update().filter(worker_id__in=members, date__in=holidays).order_by("pk")
+    for member_id, day, kind, holiday_name in existing.values_list("worker_id", "date", "kind", "holiday_name"):
+        if kind != "holiday" or holiday_name != holidays[day]:
+            raise ValidationError(f"{name(members[member_id])} already has a different entry on {day.isoformat()}.")
+        saved.add((member_id, day))
+
+    dates = sorted(holidays.items())
+    entries = [
+        Day(worker_id=member_id, date=day, kind="holiday", holiday_name=holiday_name, is_paid=is_paid)
+        for member_id in members
+        for day, holiday_name in dates
+        if (member_id, day) not in saved
+    ]
+    Day.objects.bulk_create(entries, batch_size=1000)
+    return len(entries)
+
+
+@admin
+@require_http_methods(["GET", "POST"])
+def add_holidays(request, year):
+    if not 1 <= year <= 9999:
+        return HttpResponseBadRequest("Invalid year.")
+    list_url = reverse("holidays", query={"year": year})
+    form = BulkHolidayForm(
+        request.POST if request.method == "POST" else None,
+        initial={"year": year}, date_style=date_style(request.user),
+    )
+    if request.method == "POST" and form.is_valid():
+        data = form.cleaned_data
+        try:
+            added = assign_team_holidays(data["holidays"], is_paid=data["is_paid"])
+        except ValidationError as exc:
+            form.add_error("holidays", exc)
+        except IntegrityError:
+            form.add_error("holidays", "A calendar entry changed during saving. Review the dates and try again.")
+        else:
+            if added:
+                messages.success(request, "Holidays saved for all active team members.")
+            else:
+                messages.info(request, "These holidays are already assigned to all active team members.")
+            return redirect(reverse("holidays", query={"year": data["year"]}))
+    return render(request, "holidays_add.html", {"form": form, "list_url": list_url})
 
 
 def holiday_version(entries):

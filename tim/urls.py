@@ -24,6 +24,7 @@ urlpatterns = [
     path("unos/", views.entry, name="entry"),
     path("unos/vrsta/<int:pk>/boja/", views.type_color, name="type_color"),
     path("holidays/", holidays.holiday_list, name="holidays"),
+    path("holidays/<int:year>/add-multiple/", holidays.add_holidays, name="add_holidays"),
     path("holidays/<int:pk>/edit/", holidays.edit_holiday, name="edit_holiday"),
     path("moji/", views.mine, name="mine"),
     path("moji/<int:pk>/procitano/", views.acknowledge, name="acknowledge"),

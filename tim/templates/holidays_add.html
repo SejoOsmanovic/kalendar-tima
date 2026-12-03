@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Add multiple holidays</h1>
+<p>Assign every date in the list to all active team members.</p>
+<form method="post" class="panel pad narrow">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <div class="actions">
+    <button>Save holidays</button>
+    <a href="{{ list_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

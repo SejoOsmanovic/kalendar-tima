@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import Day, JobRole, LeaveRequest
+from .models import DatePreference, Day, JobRole, LeaveRequest, PendingRegistration
 
 
 class HolidayManagementTests(TestCase):
@@ -118,3 +118,66 @@ class HolidayManagementTests(TestCase):
         refreshed = self.client.get(edit_url).context["version"]
         self.assertRedirects(self.client.post(edit_url, {"version": refreshed, "action": "delete"}), self.list_url)
         self.assertEqual(list(Day.objects.values_list("pk", flat=True)), [conflict.pk])
+
+    def test_bulk_add_assigns_each_date_to_all_approved_active_members(self):
+        url = reverse("add_holidays", args=[2027])
+        self.assertContains(self.client.get(self.list_url), f'href="{url}"')
+        self.assertEqual(self.client.get(url).context["form"]["year"].value(), 2027)
+        User.objects.create_user("archived", is_active=False)
+        PendingRegistration.objects.create(user=User.objects.create_user("awaiting-approval"))
+        new_year = date(2027, 1, 1)
+        existing = Day.objects.create(
+            worker=self.first, date=new_year, kind="holiday", holiday_name="New Year's Day", is_paid=False,
+        )
+        payload = {
+            "year": 2027, "holidays": " 01/01/2027, New Year's Day\n\n2027-12-24\tChristmas Eve, company holiday ",
+            "is_paid": "on",
+        }
+        self.assertRedirects(self.client.post(url, payload), self.list_url)
+
+        dates = {new_year: "New Year's Day", date(2027, 12, 24): "Christmas Eve, company holiday"}
+        holidays = Day.objects.filter(kind="holiday", source__isnull=True)
+        self.assertEqual(set(holidays.values_list("worker_id", "date", "holiday_name")), {
+            (member.pk, day, title) for member in (self.admin, self.first, self.second) for day, title in dates.items()
+        })
+        self.assertFalse(Day.objects.get(pk=existing.pk).is_paid)
+        self.assertTrue(all(holidays.exclude(pk=existing.pk).values_list("is_paid", flat=True)))
+        self.assertFalse(LeaveRequest.objects.exists())
+
+        repeated = self.client.post(url, payload, follow=True)
+        self.assertContains(repeated, "These holidays are already assigned to all active team members.")
+        self.assertEqual(holidays.count(), 6)
+
+    def test_bulk_add_checks_all_rows_and_administrator_access(self):
+        url = reverse("add_holidays", args=[2027])
+        for line, message in (
+            ("2028-01-01, New Year's Day", "Enter a date in 2027 on line 2."),
+            ("2027-02-30, Bad date", "Enter a valid date on line 2."),
+            ("2027-01-01, Duplicate", "The date on line 2 appears twice."),
+        ):
+            with self.subTest(line=line):
+                result = self.client.post(url, {"year": 2027, "holidays": f"2027-01-01\n{line}"})
+                self.assertContains(result, message)
+                self.assertFalse(Day.objects.exists())
+
+        self.client.force_login(self.first)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, {"year": 2027, "holidays": "2027-01-01"}).status_code, 403)
+        self.assertFalse(Day.objects.exists())
+
+    def test_bulk_add_reports_conflicts_without_creating_partial_holidays(self):
+        occupied = Day.objects.create(worker=self.first, date=self.holiday_date, kind="sick")
+        url = reverse("add_holidays", args=[2027])
+        result = self.client.post(url, {
+            "year": 2027, "holidays": f"2027-01-01, New Year's Day\n{self.holiday_date.isoformat()}, Company Holiday",
+        })
+        self.assertContains(result, f"First already has a different entry on {self.holiday_date.isoformat()}.")
+        self.assertEqual(list(Day.objects.values_list("pk", flat=True)), [occupied.pk])
+
+    def test_bulk_add_accepts_the_administrators_date_format(self):
+        DatePreference.objects.create(user=self.admin, style="eu")
+        url = reverse("add_holidays", args=[2027])
+        self.assertRedirects(self.client.post(url, {
+            "year": 2027, "holidays": "31.12.2027., Year-end holiday",
+        }), self.list_url)
+        self.assertEqual(list(Day.objects.values_list("date", flat=True)), [date(2027, 12, 31)] * 3)

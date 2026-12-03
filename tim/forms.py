@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from django import forms
@@ -8,6 +9,10 @@ from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_da
 
 
 DATE_FORMATS = ("%d.%m.%Y.", "%d.%m.%Y")
+
+
+def date_input_formats(style):
+    return ("%m/%d/%Y", *DATE_FORMATS) if style == "us" else DATE_FORMATS
 
 
 class DateSettings(forms.Form):
@@ -34,7 +39,7 @@ class Period(forms.Form):
     def __init__(self, *args, date_style="us", **kwargs):
         super().__init__(*args, **kwargs)
         month_first = date_style == "us"
-        formats = ("%m/%d/%Y", *DATE_FORMATS) if month_first else DATE_FORMATS
+        formats = date_input_formats(date_style)
         for key in ("start", "end"):
             field = self.fields[key]
             field.input_formats = formats
@@ -106,6 +111,51 @@ class HolidayEdit(Entry):
             eligible |= Q(is_active=True, pending_registration__isnull=True)
         workers.queryset = User.objects.filter(eligible).order_by("first_name", "username")
         workers.disabled = individual
+
+
+class BulkHolidayForm(forms.Form):
+    year = forms.IntegerField(min_value=1, max_value=9999)
+    holidays = forms.CharField(
+        label="Holiday dates and names",
+        widget=forms.Textarea(attrs={"rows": 8}),
+        strip=False,
+        help_text="Enter one date per line. Separate the date and optional name with a comma or a tab. "
+                  "Use YYYY-MM-DD or your preferred date format.",
+    )
+    is_paid = forms.BooleanField(label="PTO for new entries", required=False,
+                                 help_text="Leave unchecked for unpaid holidays.")
+
+    def __init__(self, *args, date_style="us", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.date_field = forms.DateField(input_formats=("%Y-%m-%d", *date_input_formats(date_style)))
+        year = str(self.initial.get("year") or "YYYY").zfill(4)
+        self.fields["holidays"].widget.attrs["placeholder"] = (
+            f"{year}-01-01, New Year's Day\n{year}-12-25, Christmas Day"
+        )
+
+    def clean_holidays(self):
+        year = self.cleaned_data.get("year")
+        name_field = Entry.base_fields["holiday_name"]
+        holidays = {}
+        for line_number, line in enumerate(self.cleaned_data["holidays"].splitlines(), 1):
+            if not line.strip():
+                continue
+            date_text, *names = re.split(r"[,\t]", line, maxsplit=1)
+            try:
+                day = self.date_field.clean(date_text.strip())
+            except forms.ValidationError:
+                raise forms.ValidationError(f"Enter a valid date on line {line_number}.") from None
+            if year is not None and day.year != year:
+                raise forms.ValidationError(f"Enter a date in {year} on line {line_number}.")
+            if day in holidays:
+                raise forms.ValidationError(f"The date on line {line_number} appears twice. Use one holiday per date.")
+            try:
+                holidays[day] = name_field.clean(names[0] if names else "")
+            except forms.ValidationError as exc:
+                raise forms.ValidationError(f"Line {line_number} has an invalid holiday name. {exc.messages[0]}") from None
+        if not holidays:
+            raise forms.ValidationError("Enter at least one holiday date.")
+        return holidays
 
 
 class RoleSelection(forms.Form):
