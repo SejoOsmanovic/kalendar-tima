@@ -90,7 +90,7 @@ Days off combines historical Day off and Vacation entries. The calendar shows si
 
 ## Slack days off reminders
 
-The **Slack days off reminder** GitHub workflow runs at 17:05 in Europe/Sarajevo on weekdays. It wakes the Render service if needed. The app sends one private summary of the next weekday's approved and manually entered Days off, including legacy Vacation entries. Friday covers Monday. If there are no entries, it sends nothing.
+The **Slack days off reminder** GitHub workflow is scheduled at 17:05 in Europe/Sarajevo on weekdays, with checks at 25 minutes past each hour from 17:00 to 23:00. The bot sends a private summary for the next weekday and follows up for newly approved or manually entered Days off. Each member is listed once per recipient and absence date. Friday covers Monday.
 
 1. In [Slack Your Apps](https://api.slack.com/apps), choose **Create New App → From an app manifest**, select your workspace and use this YAML. Install the app in the workspace, then copy its **Bot User OAuth Token** from **OAuth & Permissions**.
 

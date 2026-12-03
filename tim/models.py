@@ -130,6 +130,7 @@ class SlackReminderDelivery(models.Model):
     absence_date = models.DateField()
     recipient_id = models.CharField(max_length=32, blank=True, default="")
     sent_at = models.DateTimeField(auto_now_add=True)
+    notified_worker_ids = models.JSONField(null=True, default=None)
 
     class Meta:
         constraints = [

@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "5 17 * * 1-5"
       timezone: Europe/Sarajevo
+    - cron: "25 17-23 * * 1-5"
+      timezone: Europe/Sarajevo
   workflow_dispatch:
     inputs:
       busy_calendar:

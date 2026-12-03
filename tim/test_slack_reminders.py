@@ -78,11 +78,10 @@ class SlackReminderTests(TestCase):
             self.assertNotIn(excluded, payload["text"])
         self.assertTrue(SlackReminderDelivery.objects.filter(absence_date=self.monday).exists())
 
-    def test_regular_workday_empty_days_and_weekend(self):
+    def test_workday_reminders_can_run_early_and_skip_empty_days_and_weekends(self):
         self.add_day("tuesday", "free", date(2026, 12, 1))
         times_without_reminders = (
             datetime(2026, 11, 28, 16, 5, tzinfo=timezone.utc),  # Saturday
-            datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc),  # Monday morning
             datetime(2026, 12, 1, 16, 5, tzinfo=timezone.utc),  # No absences on Wednesday
         )
         for now in times_without_reminders:
@@ -90,10 +89,41 @@ class SlackReminderTests(TestCase):
                 self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
         self.slack.assert_not_called()
 
-        monday_afternoon = datetime(2026, 11, 30, 16, 5, tzinfo=timezone.utc)
-        with patch("tim.slack_reminders.timezone.now", return_value=monday_afternoon):
+        monday_morning = datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc)
+        with patch("tim.slack_reminders.timezone.now", return_value=monday_morning):
             self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
         self.assertIn("Tuesday, December 1, 2026", self.slack.call_args.kwargs["json"]["text"])
+
+    def test_followup_sends_only_members_approved_since_the_first_check(self):
+        target = date(2026, 12, 3)
+        early = self.add_day("early", "free", target, first_name="Early approval")
+        late = self.add_day("late", "free", target, status="pending", first_name="Late approval")
+
+        with patch("tim.slack_reminders.timezone.now", return_value=datetime(2026, 12, 2, 13, 48, tzinfo=timezone.utc)):
+            self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
+        first_summary = self.slack.call_args.kwargs["json"]["text"]
+        self.assertIn("Thursday, December 3, 2026", first_summary)
+        self.assertIn("Early approval", first_summary)
+        self.assertNotIn("Late approval", first_summary)
+
+        late.source.status = "approved"
+        late.source.save(update_fields=["status"])
+        with patch("tim.slack_reminders.timezone.now", return_value=datetime(2026, 12, 2, 17, 25, tzinfo=timezone.utc)):
+            self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
+            self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
+        self.assertEqual(self.slack.call_count, 4)
+        followup = self.slack.call_args.kwargs["json"]["text"]
+        self.assertIn("Late approval", followup)
+        self.assertNotIn("Early approval", followup)
+        delivery = SlackReminderDelivery.objects.get(absence_date=target, recipient_id="UOWNER1")
+        self.assertEqual(delivery.notified_worker_ids, [early.worker_id, late.worker_id])
+
+    def test_historical_delivery_prevents_a_duplicate_calendar_summary(self):
+        self.add_day("ana", "free")
+        SlackReminderDelivery.objects.create(absence_date=self.monday, recipient_id="UOWNER1")
+        with patch("tim.slack_reminders.timezone.now", return_value=self.friday_afternoon):
+            self.assertEqual(self.scheduler.post(self.endpoint).status_code, 204)
+        self.slack.assert_not_called()
 
     def test_missing_key_and_site_user_cannot_trigger_delivery(self):
         admin = User.objects.create_user("admin", is_staff=True)

@@ -126,12 +126,11 @@ def reminder_targets():
 
 
 def send_next_workday_reminders(request):
-    now = timezone.localtime()
-    # A delayed workflow must not send a weekend or next-morning reminder.
-    if now.weekday() >= 5 or now.hour < 17:
+    today = timezone.localdate()
+    if today.weekday() >= 5:
         return True
 
-    target = next_workday(now.date())
+    target = next_workday(today)
     entries = (
         Day.objects.filter(date=target, kind__in=("free", "vacation"), worker__is_active=True)
         .filter(Q(source__isnull=True) | Q(source__status="approved"))
@@ -154,15 +153,26 @@ def send_next_workday_reminders(request):
             elif not team_overview:
                 # Losing an approval role cannot silently widen an existing subscription.
                 continue
-        names = [row.worker.get_full_name() or row.worker.username for row in visible_entries]
-        if not names:
+        rows = list(visible_entries)
+        if not rows:
             continue
-        message = f"{format_reminder(target, names)}\n\nOpen the team calendar {calendar_url}"
         try:
             with transaction.atomic():
-                _, created = SlackReminderDelivery.objects.get_or_create(absence_date=target, recipient_id=recipient)
-                if created:
-                    send_dm(message, recipient=recipient)
+                delivery, _ = SlackReminderDelivery.objects.select_for_update().get_or_create(
+                    absence_date=target, recipient_id=recipient, defaults={"notified_worker_ids": []},
+                )
+                # Older deliveries contain no per-member history and already covered the date.
+                if delivery.notified_worker_ids is None:
+                    continue
+                notified = set(delivery.notified_worker_ids)
+                new_rows = [row for row in rows if row.worker_id not in notified]
+                if not new_rows:
+                    continue
+                names = [row.worker.get_full_name() or row.worker.username for row in new_rows]
+                message = f"{format_reminder(target, names)}\n\nOpen the team calendar {calendar_url}"
+                send_dm(message, recipient=recipient)
+                delivery.notified_worker_ids = sorted(notified | {row.worker_id for row in new_rows})
+                delivery.save(update_fields=["notified_worker_ids"])
         except SlackDeliveryError as exc:
             # Successful recipients keep their delivery records when the scheduler retries.
             logger.warning("Slack reminder delivery failed. %s", exc)
