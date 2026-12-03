@@ -28,6 +28,7 @@ The web service applies migrations at startup. Use `docker compose down` to stop
 - Select a date to see each absent member, their job role and the type of leave. Member and role filters persist when you change months.
 - Choose **Request time off** and enter dates in your preferred format. The default is MM/DD/YYYY. Choose **My preferences** to switch to DD.MM.YYYY.. Leave **To** blank for a single day. Ranges include weekends, holidays and both endpoints, up to 366 days.
 - Select a date and use **Add Sick Day**, **Add Holiday**, or **Other entry** under **Day details** to record leave for selected members or all active accounts. **New entry** also lets you create and color custom entry types.
+- Administrators can double-click a date to choose an entry type directly from the calendar.
 - **Manage holidays** shows the team's scheduled holidays by year. Administrators can edit or remove a holiday for its whole group or one member. Group edits can preserve each member's pay status. Team members can request Days off and Sick Day.
 - **Add multiple holidays** assigns a list to all active team members. Enter one date per line and separate the optional name with a comma or a tab. The save checks for calendar conflicts and keeps equivalent existing holiday entries.
 - Approval and calendar entries are saved together. If a member already has an entry on an included date, the entire change is canceled. Only the first decision on a pending request is accepted.

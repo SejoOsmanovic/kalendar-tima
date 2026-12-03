@@ -167,21 +167,24 @@ def calendar_view(request):
             show_pto = row.is_paid is True and (request.user.is_staff or row.worker_id == request.user.pk)
             kinds.add((row.calendar_badge, row.label, show_pto))
         cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows)})
+    custom_types = [entry_type for entry_type in entry_types if not is_sick_day_name(entry_type.name)]
     legend = [(sick_badge if kind == "sick" else kind, label) for kind, label in KINDS]
-    legend += [(entry_type.badge_class, entry_type.name) for entry_type in entry_types
-               if not is_sick_day_name(entry_type.name)]
+    legend += [(entry_type.badge_class, entry_type.name) for entry_type in custom_types]
     entry_shortcuts = []
+    quick_entry_options = []
     if request.user.is_staff:
         query = {"datum": selected.isoformat(), "osoba": person}
         entry_shortcuts = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in (
             ("sick", f"Add {SICK_DAY_LABEL}"), ("holiday", "Add Holiday"), ("free", "Other entry"),
         )]
+        entry_kinds = KINDS + [(f"custom-{entry_type.pk}", entry_type.name) for entry_type in custom_types]
+        quick_entry_options = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in entry_kinds]
     first = selected.replace(day=1)
     return render(request, "calendar.html", {"selected": selected, "today": today, "month": MONTHS[selected.month-1],
         "prev": (first-timedelta(days=1)).replace(day=1), "next": (first+timedelta(days=32)).replace(day=1),
         "people": User.objects.filter(pending_registration__isnull=True).order_by("first_name","username"), "person": person, "cells": cells,
         "roles": JobRole.objects.all(), "role": role, "rows": days[selected],
-        "legend": legend, "entry_shortcuts": entry_shortcuts})
+        "legend": legend, "entry_shortcuts": entry_shortcuts, "quick_entry_options": quick_entry_options})
 
 
 def insert_days(workers, start, end, kind, source=None, holiday_name="", entry_type_id=None, *, is_paid):

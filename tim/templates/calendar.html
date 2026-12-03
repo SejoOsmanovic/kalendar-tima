@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block body %}
 <div class="top">
   <div><small>TEAM WORKSPACE</small><h1>Team calendar</h1></div>
@@ -12,10 +13,11 @@
 </div>
 <div class="layout"><section class="panel"><div class="tools"><h2>{{ month }} {{ selected.year|stringformat:"d" }}</h2><div class="actions"><a class="button light" aria-label="Previous month" href="?dan={{ prev|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">‹</a><a class="button light" href="?osoba={{ person }}&amp;rola={{ role }}">Today</a><a class="button light" aria-label="Next month" href="?dan={{ next|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">›</a></div></div>
 <div class="grid weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
-<div class="grid">
+<div class="grid" id="calendar-days">
     {% for cell in cells %}
     <a aria-label="{{ cell.date|date:date_format }}{% if cell.away_count > 1 %}, {{ cell.away_count }} people away{% endif %}{% for k,label,pto in cell.kinds %}, {{ label }}{% if pto %} (PTO){% endif %}{% endfor %}"
        class="day {% if cell.date.month != selected.month %}muted{% endif %} {% if cell.date == selected %}selected{% endif %}"
+       {% if quick_entry_options %}data-date-label="{{ cell.date|date:date_format }}" title="Double-click to add an entry"{% endif %}
        href="?dan={{ cell.date|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">
         <div class="day-heading">
             <strong>{{ cell.date.day }}</strong>
@@ -65,4 +67,19 @@
     {% endfor %}
     <a href="/trazi/?datum={{ selected|date:'Y-m-d' }}">Request this day off →</a>
   </section>
-  <form class="panel pad" method="get"><small>CALENDAR FILTERS</small><input type="hidden" name="dan" value="{{ selected|date:'Y-m-d' }}"><label for="rola">Job role</label><select id="rola" name="rola"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}" {% if r.pk == role %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><label for="osoba">Team member</label><select id="osoba" name="osoba"><option value="">Everyone</option>{% for u in people %}<option value="{{ u.pk }}" {% if u.pk == person %}selected{% endif %}>{{ u.get_full_name|default:u.username }}{% if not u.is_active %} (archived){% endif %}</option>{% endfor %}</select><button class="light">Apply filters</button></form></aside></div>{% endblock %}
+  <form class="panel pad" method="get"><small>CALENDAR FILTERS</small><input type="hidden" name="dan" value="{{ selected|date:'Y-m-d' }}"><label for="rola">Job role</label><select id="rola" name="rola"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}" {% if r.pk == role %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><label for="osoba">Team member</label><select id="osoba" name="osoba"><option value="">Everyone</option>{% for u in people %}<option value="{{ u.pk }}" {% if u.pk == person %}selected{% endif %}>{{ u.get_full_name|default:u.username }}{% if not u.is_active %} (archived){% endif %}</option>{% endfor %}</select><button class="light">Apply filters</button></form></aside></div>
+{% if quick_entry_options %}
+<dialog id="calendar-entry-dialog" class="panel pad calendar-entry-dialog"
+        aria-labelledby="calendar-entry-heading" aria-describedby="calendar-entry-date">
+  <h2 id="calendar-entry-heading">Add calendar entry</h2>
+  <p id="calendar-entry-date">{{ selected|date:date_format }}</p>
+  <div class="calendar-entry-choices">
+    {% for label, url in quick_entry_options %}
+    <a class="button light" href="{{ url }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form method="dialog"><button class="light">Cancel</button></form>
+</dialog>
+<script type="module" src="{% static 'calendar-entry.js' %}"></script>
+{% endif %}
+{% endblock %}

@@ -154,6 +154,21 @@ class CalendarEntryTests(TestCase):
         self.assertNotContains(self.client.get(reverse("calendar")), "Add Sick Day")
         self.assertEqual(self.client.get(url).status_code, 403)
 
+    def test_calendar_dialog_lists_entry_types_only_for_administrators(self):
+        training = EntryType.objects.create(name="Training", color="blue")
+        EntryType.objects.create(name="Sick days", color="pink")
+        url = reverse("calendar", query={"dan": "2026-12-17", "osoba": self.worker.pk})
+        self.client.force_login(self.admin)
+        page = self.client.get(url)
+        self.assertContains(page, 'id="calendar-entry-dialog"')
+        choices = dict(page.context["quick_entry_options"])
+        self.assertEqual(set(choices), {"Days off", "Sick Day", "Holiday", "Company closure", "Training"})
+        self.assertEqual(choices["Training"], reverse("entry", query={
+            "datum": "2026-12-17", "osoba": self.worker.pk, "vrsta": f"custom-{training.pk}",
+        }))
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(url), 'id="calendar-entry-dialog"')
+
     def test_calendar_uses_the_existing_sick_day_color_for_one_sick_day_label(self):
         self.client.force_login(self.admin)
         EntryType.objects.create(name="Sick Day", color="purple")

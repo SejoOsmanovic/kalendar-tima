@@ -46,3 +46,8 @@
 .balance-editor form { border-top: 1px solid #e2e9e5; padding-top: 4px; }
 .holiday-record details { width: 100%; }
 .holiday-members { margin: 6px 0 0; padding-inline-start: 22px; }
+.day[data-date-label] { touch-action: manipulation; }
+.calendar-entry-dialog { width: min(420px, calc(100% - 32px)); margin: auto; overflow: auto; }
+.calendar-entry-dialog::backdrop { background: rgb(13 38 35 / 45%); }
+.calendar-entry-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+.calendar-entry-choices a { text-align: center; overflow-wrap: anywhere; }
