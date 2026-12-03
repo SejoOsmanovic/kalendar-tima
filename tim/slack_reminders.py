@@ -125,6 +125,14 @@ def reminder_targets():
         yield primary, None, True
 
 
+def main_admin_reminder_target():
+    return next(
+        (recipient for recipient, user, _ in reminder_targets()
+         if recipient == settings.SLACK_RECIPIENT_ID and (user is None or user.is_staff)),
+        None,
+    )
+
+
 def send_next_workday_reminders(request):
     today = timezone.localdate()
     if today.weekday() >= 5:

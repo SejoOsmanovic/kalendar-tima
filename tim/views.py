@@ -20,7 +20,7 @@ from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRol
 from .models import AnnualAllowance, SICK_DAY_LABEL, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
-from .slack_reminders import active_slack_subscriptions, send_test_reminder
+from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
 ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
@@ -379,11 +379,13 @@ def team(request):
             messages.success(request, "Account created.")
             return redirect("team")
     slack_test_members = set()
+    slack_main_test_available = False
     if settings.SLACK_BOT_TOKEN and settings.SLACK_REMINDER_KEY:
         slack_test_members = set(active_slack_subscriptions().values_list("user_id", flat=True))
+        slack_main_test_available = bool(main_admin_reminder_target())
     return render(request, "team.html", {"form": form, "roles": JobRole.objects.all(), "colors": JobRole.COLORS,
         "registrations": PendingRegistration.objects.select_related("user__job__role").order_by("pk"),
-        "slack_test_members": slack_test_members,
+        "slack_test_members": slack_test_members, "slack_main_test_available": slack_main_test_available,
         "members": User.objects.filter(pending_registration__isnull=True).select_related("job__role").prefetch_related("approval_roles").order_by("-is_active","first_name","username")})
 
 
@@ -392,14 +394,28 @@ def team(request):
 def send_member_slack_test(request, pk):
     if not settings.SLACK_BOT_TOKEN or not settings.SLACK_REMINDER_KEY:
         return HttpResponseBadRequest("Slack reminders are unavailable.")
-    subscription = get_object_or_404(active_slack_subscriptions().select_related("user"), user_id=pk)
-    member_name = name(subscription.user)
-    if send_test_reminder(
-        subscription.member_id, (member_name,), footer="Sample reminder from Scale Up Vacation Tracker.",
-    ):
-        messages.success(request, f"Slack test sent to {member_name}.")
+    send_to = request.POST.get("send_to", "member")
+    if send_to == "main_admin":
+        member = get_object_or_404(User, pk=pk, is_active=True, pending_registration__isnull=True)
+        recipient = main_admin_reminder_target()
+        if recipient is None:
+            return HttpResponseBadRequest("The main administrator's Slack reminders are unavailable.")
+    elif send_to == "member":
+        subscription = get_object_or_404(active_slack_subscriptions().select_related("user"), user_id=pk)
+        member, recipient = subscription.user, subscription.member_id
     else:
-        messages.error(request, f"Slack did not confirm delivery of the test to {member_name}.")
+        return HttpResponseBadRequest("Choose a recipient for the Slack test.")
+
+    member_name = name(member)
+    to_main_admin = send_to == "main_admin"
+    destination = "the main administrator" if to_main_admin else member_name
+    example = f" for {member_name}" if to_main_admin else ""
+    if send_test_reminder(
+        recipient, (member_name,), footer="Sample reminder from Scale Up Vacation Tracker.",
+    ):
+        messages.success(request, f"Slack test{example} sent to {destination}.")
+    else:
+        messages.error(request, f"Slack did not confirm delivery of the test to {destination}.")
     return redirect("team")
 
 

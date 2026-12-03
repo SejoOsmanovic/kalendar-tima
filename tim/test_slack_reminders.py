@@ -180,6 +180,41 @@ class SlackReminderTests(TestCase):
         self.assertFalse(Day.objects.filter(worker=target).exists())
         self.assertFalse(SlackReminderDelivery.objects.exists())
 
+    def test_a_members_sample_goes_only_to_the_main_administrator(self):
+        administrator = User.objects.create_user("owner", is_staff=True)
+        member = User.objects.create_user("olivia", first_name="Olivia", last_name="Lane")
+        SlackSubscription.objects.create(user=administrator, member_id="UOWNER1", enabled=False)
+        SlackSubscription.objects.create(user=member, member_id="UMEMBER1")
+        self.client.force_login(administrator)
+        self.assertContains(self.client.get(reverse("team")), "Test main admin reminder for Olivia Lane")
+
+        thursday = datetime(2026, 12, 3, 14, 0, tzinfo=timezone.utc)
+        with patch("tim.slack_reminders.timezone.now", return_value=thursday):
+            response = self.client.post(
+                reverse("send_member_slack_test", args=[member.pk]), {"send_to": "main_admin"}, follow=True,
+            )
+
+        self.assertContains(response, "Slack test for Olivia Lane sent to the main administrator.")
+        open_dm, post_message = self.slack.call_args_list
+        self.assertEqual(open_dm.kwargs["json"]["users"], "UOWNER1")
+        self.assertEqual(post_message.kwargs["json"]["channel"], "DPRIVATE1")
+        self.assertIn("TEST · Days off on Friday, December 4, 2026\n• Olivia Lane", post_message.kwargs["json"]["text"])
+        self.assertFalse(Day.objects.exists())
+        self.assertFalse(SlackReminderDelivery.objects.exists())
+
+    def test_a_scoped_lead_is_not_the_main_admin_test_destination(self):
+        administrator = User.objects.create_user("admin", is_staff=True)
+        lead = User.objects.create_user("lead")
+        member = User.objects.create_user("member")
+        JobRole.objects.get(name="Video Editor").approvers.add(lead)
+        SlackSubscription.objects.create(user=lead, member_id="UOWNER1")
+        self.client.force_login(administrator)
+
+        self.assertNotContains(self.client.get(reverse("team")), "Test main admin reminder")
+        endpoint = reverse("send_member_slack_test", args=[member.pk])
+        self.assertEqual(self.client.post(endpoint, {"send_to": "main_admin"}).status_code, 400)
+        self.slack.assert_not_called()
+
     def test_member_slack_test_requires_a_full_admin_and_enabled_subscription(self):
         administrator = User.objects.create_user("admin", is_staff=True)
         lead = User.objects.create_user("lead")
@@ -193,7 +228,7 @@ class SlackReminderTests(TestCase):
         self.client.force_login(administrator)
         self.assertEqual(self.client.get(endpoint).status_code, 405)
         self.assertEqual(self.client.post(endpoint).status_code, 404)
-        self.assertNotContains(self.client.get(reverse("team")), f'action="{endpoint}"')
+        self.assertNotContains(self.client.get(reverse("team")), 'aria-label="Send Slack test to member"')
         self.slack.assert_not_called()
 
     def test_mismatched_dm_is_rejected(self):
