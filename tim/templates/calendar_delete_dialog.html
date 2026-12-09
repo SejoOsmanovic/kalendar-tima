@@ -5,25 +5,39 @@
   <p id="delete-day-details">{{ entry_date|date:date_format }} · {{ entry_label }}</p>
   {% else %}
   <h2 id="delete-day-heading">Are you sure you want to delete this day?</h2>
-  <p id="delete-day-details">{{ member_name }} · {{ entry_date|date:date_format }} · {{ entry_label }}</p>
+  <p id="delete-day-details">{% if not balance_delete %}{{ member_name }} · {{ entry_date|date:date_format }} · {{ entry_label }}{% endif %}</p>
   {% endif %}
-  {% if last_scheduled_day %}<p>This will cancel the request because this is its last scheduled day.</p>{% endif %}
+  {% if last_scheduled_day or balance_delete %}
+    <p id="delete-day-warning"{% if not last_scheduled_day %} hidden{% endif %}>This will cancel the request because this is its last scheduled day.</p>
+  {% endif %}
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="version" value="{{ version }}">
     <div class="actions">
-      <a id="cancel-delete-day" class="button light" href="#entry-edit-heading" autofocus>Cancel</a>
-      <button name="action" value="delete">Confirm deletion</button>
+      <a id="cancel-delete-day" class="button light" href="{{ cancel_delete_url|default:'#entry-edit-heading' }}" autofocus>Cancel</a>
+      <button name="action" value="delete"{% if balance_delete %} disabled{% endif %}>Confirm deletion</button>
     </div>
   </form>
 </dialog>
 <script>
 const deleteDayDialog = document.getElementById("delete-day-dialog");
 if (typeof deleteDayDialog.showModal === "function") {
-    document.getElementById("delete-day-trigger").addEventListener("click", (event) => {
-        event.preventDefault();
-        deleteDayDialog.showModal();
-    });
+    const deleteDayForm = deleteDayDialog.querySelector("form");
+    for (const trigger of document.querySelectorAll("[data-delete-day]")) {
+        trigger.addEventListener("click", (event) => {
+            event.preventDefault();
+            if (trigger.dataset.deleteVersion) {
+                const action = new URL(trigger.href);
+                action.hash = "";
+                deleteDayForm.action = action.href;
+                deleteDayForm.elements.version.value = trigger.dataset.deleteVersion;
+                deleteDayDialog.querySelector("#delete-day-details").textContent = trigger.dataset.deleteDetails;
+                deleteDayDialog.querySelector("#delete-day-warning").hidden = !trigger.hasAttribute("data-last-scheduled-day");
+                deleteDayForm.querySelector('button[value="delete"]').disabled = false;
+            }
+            deleteDayDialog.showModal();
+        });
+    }
     document.getElementById("cancel-delete-day").addEventListener("click", (event) => {
         if (deleteDayDialog.open) {
             event.preventDefault();

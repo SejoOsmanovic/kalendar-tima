@@ -11,6 +11,7 @@ from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_da
 
 DATE_FORMATS = ("%d.%m.%Y.", "%d.%m.%Y")
 PAY_STATUS_CHOICES = [("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")]
+MEMBER_SCOPE_CHOICES = [("all", "All active team members"), ("selected", "Selected members")]
 
 
 def date_input_formats(style):
@@ -92,7 +93,7 @@ class Entry(Period):
     is_paid = forms.BooleanField(label="PTO (paid time off)", required=False, help_text="Leave unchecked for unpaid time off.")
     holiday_name = forms.CharField(label="Holiday name (optional)", max_length=100, required=False)
     kind = forms.ChoiceField(label="Entry type", choices=KINDS)
-    scope = forms.ChoiceField(label="Applies to", choices=[("all", "All active team members"), ("selected", "Selected members")])
+    scope = forms.ChoiceField(label="Applies to", choices=MEMBER_SCOPE_CHOICES)
     workers = People(label="Selected members", queryset=User.objects.filter(is_active=True).order_by("first_name", "username"), required=False, widget=forms.CheckboxSelectMultiple)
 
     def __init__(self, *args, **kwargs):
@@ -154,6 +155,12 @@ class BulkHolidayForm(forms.Form):
         help_text="Enter one date per line. Separate the date and optional name with a comma or a tab. "
                   "Use YYYY-MM-DD or your preferred date format.",
     )
+    scope = forms.ChoiceField(label="Applies to", choices=MEMBER_SCOPE_CHOICES, initial="selected")
+    workers = People(
+        label="Selected members",
+        queryset=User.objects.filter(is_active=True, pending_registration__isnull=True).order_by("first_name", "username"),
+        required=False, widget=forms.CheckboxSelectMultiple,
+    )
     is_paid = forms.BooleanField(label="PTO for new entries", required=False,
                                  help_text="Leave unchecked for unpaid holidays.")
 
@@ -188,6 +195,12 @@ class BulkHolidayForm(forms.Form):
         if not holidays:
             raise forms.ValidationError("Enter at least one holiday date.")
         return holidays
+
+    def clean(self):
+        data = super().clean()
+        if data.get("scope") == "selected" and "workers" in data and not data["workers"]:
+            self.add_error("workers", "Select at least one team member.")
+        return data
 
 
 class RoleSelection(forms.Form):

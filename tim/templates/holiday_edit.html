@@ -9,7 +9,7 @@
   {% csrf_token %}
   <input type="hidden" name="version" value="{{ version }}">
   <div class="actions entry-edit-toolbar">
-    <a id="delete-day-trigger" class="button light entry-delete-trigger" href="#delete-day-dialog"
+    <a class="button light entry-delete-trigger" href="#delete-day-dialog" data-delete-day
        aria-haspopup="dialog">{% if individual %}Delete day{% else %}Delete holiday{% endif %}</a>
   </div>
   {{ form.as_p }}

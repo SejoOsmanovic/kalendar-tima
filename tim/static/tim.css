@@ -42,6 +42,7 @@
 .balance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px; margin: 20px 0; }
 .balance-total { font-size: 2rem; font-weight: 700; }
 .balance-total small { font-size: 1rem; font-weight: 400; }
+.balance-day-actions { margin-inline-start: auto; }
 .editable-balance { position: relative; }
 .editable-balance h2 { padding-inline-end: 54px; }
 .balance-editor summary { position: absolute; inset-block-start: 16px; inset-inline-end: 16px; padding: 5px 10px; }
@@ -49,6 +50,7 @@
 .balance-editor form { border-top: 1px solid #e2e9e5; padding-top: 4px; }
 .holiday-record details { width: 100%; }
 .holiday-members { margin: 6px 0 0; padding-inline-start: 22px; }
+.holiday-recipient-list { max-block-size: 15rem; overflow-y: auto; overflow-wrap: anywhere; }
 .day[data-date-label] { touch-action: manipulation; }
 .calendar-entry-dialog { width: min(420px, calc(100% - 32px)); margin: auto; overflow: auto; }
 .calendar-entry-dialog::backdrop { background: rgb(13 38 35 / 45%); }

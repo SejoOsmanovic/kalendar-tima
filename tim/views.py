@@ -157,6 +157,31 @@ def admin_settings(request):
     })
 
 
+def entry_version(day):
+    snapshot = (day.pk, day.date, day.kind, day.is_paid, day.source_id)
+    if day.source_id:
+        snapshot += (day.source.revision,)
+    return salted_hmac("tracker-entry-edit", repr(snapshot), algorithm="sha256").hexdigest()
+
+
+def holiday_version(entries):
+    snapshot = [(entry.pk, entry.worker_id, entry.date.isoformat(), entry.holiday_name, entry.is_paid) for entry in entries]
+    return salted_hmac("tracker-holiday-edit", repr(snapshot), algorithm="sha256").hexdigest()
+
+
+def balance_return_url(request, day):
+    origin = request.GET.get("from")
+    if origin not in ("my_balance", "member_balance"):
+        return None
+    year = request.GET.get("year", "")
+    if not (len(year) == 4 and year.isascii() and year.isdecimal() and 2000 <= int(year) <= 9998):
+        year = day.date.year
+    query = {"year": year}
+    if origin == "my_balance" and day.worker_id == request.user.pk:
+        return reverse("my_balance", query=query, fragment="scheduled-days")
+    return reverse("member_balance", args=[day.worker_id], query=query, fragment="scheduled-days")
+
+
 @login_required
 def leave_balance(request, pk=None):
     member = get_object_or_404(User, pk=pk or request.user.pk)
@@ -197,7 +222,7 @@ def leave_balance(request, pk=None):
 
     history = list(Day.objects.filter(
         worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"],
-    ).select_related("entry_type").order_by("date"))
+    ).select_related("entry_type", "source").order_by("date"))
     balance_rows = balances(member, year, days=history)
     if request.user.is_staff:
         current = AllowanceSettings(initial=initial)
@@ -205,6 +230,18 @@ def leave_balance(request, pk=None):
             category = row["field"]
             form = submitted if submitted is not None and category in submitted.fields else current
             row["allowance_input"] = form[category]
+        source_ids = {day.source_id for day in history if day.source_id}
+        last_day_sources = set(Day.objects.filter(source_id__in=source_ids).order_by().values("source_id")
+                               .annotate(day_count=Count("pk")).filter(day_count=1).values_list("source_id", flat=True))
+        query = {"from": "my_balance" if pk is None else "member_balance", "year": year}
+        for day in history:
+            if day.kind == "holiday" and not day.source_id:
+                day.delete_url = reverse("edit_holiday", args=[day.pk], query={**query, "member": 1})
+                day.delete_version = holiday_version([day])
+            else:
+                day.delete_url = reverse("edit_entry", args=[day.pk], query=query)
+                day.delete_version = entry_version(day)
+            day.last_scheduled_day = day.source_id in last_day_sources
     builtin_labels = builtin_entry_labels(EntryType.objects.all())
     names = {kind: label["name"] for kind, label in builtin_labels.items()}
     allowance_kinds = {"days_off": "free", "sick_days": "sick", "holidays": "holiday"}
@@ -507,13 +544,11 @@ def edit_entry(request, pk):
 
     filters = {key: request.GET[key] for key in ("osoba", "rola") if key in request.GET}
     calendar_url = reverse("calendar", query={**filters, "dan": day.date.isoformat()})
-    snapshot = (day.pk, day.date, day.kind, day.is_paid, day.source_id)
-    if day.source_id:
-        snapshot += (day.source.revision,)
-    version = salted_hmac("tracker-entry-edit", repr(snapshot), algorithm="sha256").hexdigest()
+    balance_url = balance_return_url(request, day)
+    version = entry_version(day)
     if request.method == "POST" and request.POST.get("version") != version:
         messages.error(request, "This entry changed. Open it again to see the latest details.")
-        return redirect(calendar_url)
+        return redirect(balance_url or calendar_url)
 
     label = day_label(day, entry_kind_names())
     if request.method == "POST":
@@ -525,7 +560,7 @@ def edit_entry(request, pk):
                 sync_request_days(source, removed=True)
             record_change(request.user, "Calendar entry deleted", label, before=before)
             messages.success(request, "Day deleted.")
-            return redirect(calendar_url)
+            return redirect(balance_url or calendar_url)
         if action != "save":
             return HttpResponseBadRequest("Choose whether to save or delete the day.")
     form = CalendarEntryEdit(
@@ -551,6 +586,7 @@ def edit_entry(request, pk):
 
     return render(request, "entry_edit.html", {
         "day": day, "label": label, "form": form, "calendar_url": calendar_url, "version": version,
+        "cancel_delete_url": balance_url,
         "last_scheduled_day": day.source_id and not day.source.day_set.exclude(pk=pk).exists(),
     })
 

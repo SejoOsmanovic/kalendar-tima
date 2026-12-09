@@ -136,7 +136,7 @@ class HolidayManagementTests(TestCase):
         )
         payload = {
             "year": 2027, "holidays": " 01/01/2027, New Year's Day\n\n2027-12-24\tChristmas Eve, company holiday ",
-            "is_paid": "on",
+            "is_paid": "on", "scope": "all",
         }
         self.assertRedirects(self.client.post(url, payload), self.list_url)
 
@@ -153,6 +153,33 @@ class HolidayManagementTests(TestCase):
         self.assertContains(repeated, "These holidays are already assigned to all active team members.")
         self.assertEqual(holidays.count(), 6)
 
+    def test_bulk_add_requires_a_recipient_choice_and_uses_only_selected_members(self):
+        url = reverse("add_holidays", args=[2027])
+        archived = User.objects.create_user("archived", is_active=False)
+        pending = User.objects.create_user("pending")
+        PendingRegistration.objects.create(user=pending)
+        occupied = Day.objects.create(worker=self.second, date=self.holiday_date, kind="sick")
+        payload = {"year": 2027, "holidays": f"{self.holiday_date.isoformat()}, Spring holiday\n2027-12-24, Christmas Eve"}
+        form_page = self.client.get(url)
+        self.assertEqual(form_page.context["form"]["scope"].value(), "selected")
+        self.assertNotContains(form_page, "pending (pending)")
+        self.assertNotContains(form_page, "archived (archived)")
+        self.assertIn("scope", self.client.post(url, payload).context["form"].errors)
+        self.assertContains(self.client.post(url, {**payload, "scope": "selected"}),
+                            "Select at least one team member.")
+        for invalid in (archived, pending):
+            result = self.client.post(url, {**payload, "scope": "selected", "workers": [self.first.pk, invalid.pk]})
+            self.assertIn("workers", result.context["form"].errors)
+            self.assertEqual(Day.objects.count(), 1)
+
+        selected = {**payload, "scope": "selected", "workers": [self.first.pk]}
+        self.assertRedirects(self.client.post(url, selected), self.list_url)
+        self.assertEqual(set(Day.objects.filter(kind="holiday").values_list("worker_id", "date")),
+                         {(self.first.pk, self.holiday_date), (self.first.pk, date(2027, 12, 24))})
+        self.assertTrue(Day.objects.filter(pk=occupied.pk, kind="sick").exists())
+        self.assertContains(self.client.post(url, selected, follow=True),
+                            "These holidays are already assigned to the selected team members.")
+
     def test_bulk_add_checks_all_rows_and_administrator_access(self):
         url = reverse("add_holidays", args=[2027])
         for line, message in (
@@ -161,7 +188,7 @@ class HolidayManagementTests(TestCase):
             ("2027-01-01, Duplicate", "The date on line 2 appears twice."),
         ):
             with self.subTest(line=line):
-                result = self.client.post(url, {"year": 2027, "holidays": f"2027-01-01\n{line}"})
+                result = self.client.post(url, {"year": 2027, "holidays": f"2027-01-01\n{line}", "scope": "all"})
                 self.assertContains(result, message)
                 self.assertFalse(Day.objects.exists())
 
@@ -175,6 +202,7 @@ class HolidayManagementTests(TestCase):
         url = reverse("add_holidays", args=[2027])
         result = self.client.post(url, {
             "year": 2027, "holidays": f"2027-01-01, New Year's Day\n{self.holiday_date.isoformat()}, Company Holiday",
+            "scope": "all",
         })
         self.assertContains(result, f"First already has a different entry on {self.holiday_date.isoformat()}.")
         self.assertEqual(list(Day.objects.values_list("pk", flat=True)), [occupied.pk])
@@ -183,6 +211,6 @@ class HolidayManagementTests(TestCase):
         DatePreference.objects.create(user=self.admin, style="eu")
         url = reverse("add_holidays", args=[2027])
         self.assertRedirects(self.client.post(url, {
-            "year": 2027, "holidays": "31.12.2027., Year-end holiday",
+            "year": 2027, "holidays": "31.12.2027., Year-end holiday", "scope": "all",
         }), self.list_url)
         self.assertEqual(list(Day.objects.values_list("date", flat=True)), [date(2027, 12, 31)] * 3)

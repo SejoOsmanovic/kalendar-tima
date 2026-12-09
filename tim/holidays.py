@@ -9,14 +9,13 @@ from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_safe
 
 from .change_history import calendar_values, record_change
 from .entry_colors import entry_kind_names, lock_entry_labels
 from .forms import BulkHolidayForm, HolidayEdit
 from .models import Day
-from .views import admin, date_style, insert_days, name
+from .views import admin, balance_return_url, date_style, holiday_version, insert_days, name
 
 
 def manual_holidays():
@@ -52,14 +51,18 @@ def holiday_list(request):
 
 
 @transaction.atomic
-def assign_team_holidays(holidays, *, is_paid, actor):
+def assign_team_holidays(holidays, *, is_paid, actor, member_ids=None):
     lock_entry_labels()
     if "holiday" not in entry_kind_names(active_only=True):
         raise ValidationError("Restore the holiday label in Settings to add holidays.")
     workers = User.objects.filter(is_active=True, pending_registration__isnull=True).only(
         "id", "first_name", "last_name", "username",
-    ).order_by("pk")
+    ).select_for_update(of=("self",)).order_by("pk")
+    if member_ids is not None:
+        workers = workers.filter(pk__in=member_ids)
     members = {worker.pk: worker for worker in workers}
+    if member_ids is not None and members.keys() != member_ids:
+        raise ValidationError("Some selected members are no longer active. Review the selection and try again.")
     if not members:
         raise ValidationError("There are no active team members.")
     saved = set()
@@ -101,24 +104,21 @@ def add_holidays(request, year):
     )
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
+        member_ids = {member.pk for member in data["workers"]} if data["scope"] == "selected" else None
         try:
-            added = assign_team_holidays(data["holidays"], is_paid=data["is_paid"], actor=request.user)
+            added = assign_team_holidays(data["holidays"], is_paid=data["is_paid"], actor=request.user, member_ids=member_ids)
         except ValidationError as exc:
             form.add_error("holidays", exc)
         except IntegrityError:
             form.add_error("holidays", "A calendar entry changed during saving. Review the dates and try again.")
         else:
+            recipients = "all active team members" if member_ids is None else "the selected team members"
             if added:
-                messages.success(request, "Holidays saved for all active team members.")
+                messages.success(request, f"Holidays saved for {recipients}.")
             else:
-                messages.info(request, "These holidays are already assigned to all active team members.")
+                messages.info(request, f"These holidays are already assigned to {recipients}.")
             return redirect(reverse("holidays", query={"year": data["year"]}))
     return render(request, "holidays_add.html", {"form": form, "list_url": list_url})
-
-
-def holiday_version(entries):
-    snapshot = [(entry.pk, entry.worker_id, entry.date.isoformat(), entry.holiday_name, entry.is_paid) for entry in entries]
-    return salted_hmac("tracker-holiday-edit", repr(snapshot), algorithm="sha256").hexdigest()
 
 
 def holiday_values(entries):
@@ -141,9 +141,10 @@ def edit_holiday(request, pk):
     entries = list(group.order_by("pk"))
     version = holiday_version(entries)
     list_url = reverse("holidays", query={"year": holiday.date.year})
+    balance_url = balance_return_url(request, holiday) if individual else None
     if not entries or (request.method == "POST" and request.POST.get("version") != version):
         messages.error(request, "This holiday changed. Open it again to see the latest entries.")
-        return redirect(list_url)
+        return redirect(balance_url or list_url)
 
     member_ids = [entry.worker_id for entry in entries]
     pay_statuses = {entry.is_paid for entry in entries}
@@ -163,7 +164,7 @@ def edit_holiday(request, pk):
             saved_entries.delete()
             record_change(request.user, "Holiday deleted", holiday.holiday_name or "Holiday", before=holiday_values(entries))
             messages.success(request, "Holiday deleted.")
-            return redirect(list_url)
+            return redirect(balance_url or list_url)
         if action != "save":
             return HttpResponseBadRequest("Choose whether to save or delete the holiday.")
         if form.is_valid():
@@ -191,5 +192,5 @@ def edit_holiday(request, pk):
 
     return render(request, "holiday_edit.html", {
         "holiday": holiday, "member_count": len(entries), "individual": individual,
-        "list_url": list_url, "version": version, "form": form,
+        "list_url": list_url, "version": version, "form": form, "cancel_delete_url": balance_url,
     })

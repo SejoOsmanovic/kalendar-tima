@@ -1,13 +1,35 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Add multiple holidays</h1>
-<p>Assign every date in the list to all active team members.</p>
+<p>Choose who will receive every date in the list.</p>
 <form method="post" class="panel pad narrow">
   {% csrf_token %}
-  {{ form.as_p }}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+    {% if field.name == "workers" %}
+    <fieldset id="holiday-recipients" class="panel pad">
+      <legend>{{ field.label }}</legend>
+      {{ field.errors }}
+      <div class="holiday-recipient-list">{{ field }}</div>
+    </fieldset>
+    {% else %}
+    <div>{{ field.as_field_group }}</div>
+    {% endif %}
+  {% endfor %}
   <div class="actions">
     <button>Save holidays</button>
     <a href="{{ list_url }}">Cancel</a>
   </div>
 </form>
+<script>
+const holidayScope = document.getElementById("id_scope");
+const holidayRecipients = document.getElementById("holiday-recipients");
+function updateHolidayRecipients() {
+    const assignToAll = holidayScope.value === "all";
+    holidayRecipients.hidden = assignToAll;
+    holidayRecipients.disabled = assignToAll;
+}
+holidayScope.addEventListener("change", updateHolidayRecipients);
+updateHolidayRecipients();
+</script>
 {% endblock %}

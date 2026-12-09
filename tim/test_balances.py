@@ -35,6 +35,35 @@ class AnnualBalanceTests(TestCase):
         self.assertContains(self.client.get("/balances/?year=2027"), "<strong>1 day</strong>")
         self.assertContains(self.client.get("/balances/?year=2028"), "<strong>0 days</strong>")
 
+    def test_admin_deletes_individual_scheduled_days_from_the_member_balance(self):
+        start, end = date(2026, 12, 9), date(2026, 12, 10)
+        request = LeaveRequest.objects.create(
+            worker=self.worker, kind="free", status="approved", start=start, end=end,
+        )
+        free = Day.objects.create(worker=self.worker, date=start, kind="free", source=request)
+        remaining = Day.objects.create(worker=self.worker, date=end, kind="free", source=request)
+        sick = Day.objects.create(worker=self.worker, date=date(2026, 12, 11), kind="sick")
+        holiday = Day.objects.create(worker=self.worker, date=date(2026, 12, 14), kind="holiday", holiday_name="Company holiday")
+        colleague_holiday = Day.objects.create(worker=self.admin, date=holiday.date, kind="holiday", holiday_name=holiday.holiday_name)
+        url = reverse("member_balance", args=[self.worker.pk], query={"year": 2026})
+
+        self.client.force_login(self.admin)
+        page = self.client.get(url)
+        self.assertContains(page, 'aria-haspopup="dialog">Delete day</a>', count=4)
+        self.assertContains(page, "<strong>4 days</strong>")
+        rows = {day.pk: day for day in page.context["history"]}
+        self.assertIn("member=1", rows[holiday.pk].delete_url)
+        for day in (free, sick, holiday):
+            row = rows[day.pk]
+            self.assertRedirects(self.client.post(row.delete_url, {
+                "action": "delete", "version": row.delete_version,
+            }), f"{url}#scheduled-days")
+        self.assertEqual(set(Day.objects.values_list("pk", flat=True)), {remaining.pk, colleague_holiday.pk})
+        self.assertContains(self.client.get(url), "<strong>1 day</strong>")
+
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(reverse("my_balance", query={"year": 2026})), "data-delete-day")
+
     def test_permissions_validation_and_year_isolation(self):
         url = f"/tim/{self.worker.pk}/balances/?year=2026"
         self.client.force_login(self.worker)
