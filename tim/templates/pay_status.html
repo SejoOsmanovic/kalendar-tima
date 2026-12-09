@@ -1,1 +1,1 @@
-<span class="pay-status">{% if paid == None %}Pay status not set{% elif paid %}PTO (paid){% else %}Unpaid{% endif %}</span>
+<span class="pay-status">{% if paid == None and has_individual_pay %}Pay status varies by day{% elif paid == None %}Pay status not set{% elif paid %}PTO (paid){% else %}Unpaid{% endif %}</span>

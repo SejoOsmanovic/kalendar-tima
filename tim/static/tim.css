@@ -36,6 +36,9 @@
 
 .sick { background: #ebe1fa; color: #523181; }
 .day-entry-actions { gap: 8px; margin-bottom: 12px; }
+.day-record-footer { display: flex; align-items: center; gap: 8px; width: 100%; }
+.day-record-footer .pay-status { margin-inline-start: 0; }
+.day-record-footer a { margin-inline-start: auto; padding-block: 4px; }
 .balance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px; margin: 20px 0; }
 .balance-total { font-size: 2rem; font-weight: 700; }
 .balance-total small { font-size: 1rem; font-weight: 400; }

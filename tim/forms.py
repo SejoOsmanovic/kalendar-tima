@@ -10,6 +10,7 @@ from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_da
 
 
 DATE_FORMATS = ("%d.%m.%Y.", "%d.%m.%Y")
+PAY_STATUS_CHOICES = [("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")]
 
 
 def date_input_formats(style):
@@ -109,7 +110,7 @@ class Entry(Period):
 class HolidayEdit(Entry):
     is_paid = forms.ChoiceField(
         label="Pay status",
-        choices=[("keep", "Keep individual pay statuses"), ("", "Unspecified"), ("true", "PTO (paid)"), ("false", "Unpaid")],
+        choices=[("keep", "Keep individual pay statuses"), *PAY_STATUS_CHOICES],
         help_text="If you keep individual pay statuses, added members start with an unspecified pay status.",
         required=False,
     )
@@ -126,6 +127,22 @@ class HolidayEdit(Entry):
             eligible |= Q(is_active=True, pending_registration__isnull=True)
         workers.queryset = User.objects.filter(eligible).order_by("first_name", "username")
         workers.disabled = individual
+
+
+class CalendarEntryEdit(forms.Form):
+    date = forms.DateField(label="Date", widget=forms.DateInput)
+    is_paid = forms.TypedChoiceField(
+        label="Pay status", choices=PAY_STATUS_CHOICES, coerce=lambda value: value == "true",
+        empty_value=None, required=False,
+    )
+
+    def __init__(self, *args, date_style="us", approved=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        dates = self.fields["date"]
+        formats = date_input_formats(date_style)
+        dates.input_formats = formats
+        dates.widget.format = formats[0]
+        dates.disabled = approved
 
 
 class BulkHolidayForm(forms.Form):

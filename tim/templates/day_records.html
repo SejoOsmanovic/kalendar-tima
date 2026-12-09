@@ -5,9 +5,19 @@
     <div>{% include "role_badge.html" with role=row.worker.job.role %}</div>
   </div>
   <span class="tag {{ row.calendar_badge }}">{{ row.display_label }}</span>
-  {% if user.is_staff or user.pk == row.worker_id %}{% include "pay_status.html" with paid=row.is_paid %}{% endif %}
-  {% if user.is_staff and row.kind == "holiday" and not row.source_id %}
-  <a href="{% url 'edit_holiday' row.pk %}?member=1" aria-label="Edit holiday for {{ row.worker.get_full_name|default:row.worker.username }}">Edit holiday</a>
+  {% if user.is_staff or user.pk == row.worker_id %}
+  <div class="day-record-footer">
+    {% include "pay_status.html" with paid=row.is_paid %}
+    {% if user.is_staff %}
+      {% with worker=row.worker.get_full_name|default:row.worker.username %}
+      {% if row.kind == "holiday" and not row.source_id %}
+      <a href="{% url 'edit_holiday' row.pk %}?member=1" aria-label="Edit holiday for {{ worker }}">Edit</a>
+      {% else %}
+      <a href="{% url 'edit_entry' row.pk %}?osoba={{ person }}&amp;rola={{ role }}" aria-label="Edit calendar entry for {{ worker }}">Edit</a>
+      {% endif %}
+      {% endwith %}
+    {% endif %}
+  </div>
   {% endif %}
 </div>
 {% empty %}

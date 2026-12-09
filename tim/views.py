@@ -15,14 +15,15 @@ from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST, require_safe
+from django.utils.crypto import salted_hmac
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
-from .forms import AppearanceSettings, Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
+from .forms import AppearanceSettings, Ask, CalendarEntryEdit, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
 from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
 from .models import AdminChange, AnnualAllowance, EntryKindColor, SlackRequestNotice, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
-from .change_history import calendar_values, display_fields, record_change
+from .change_history import approved_leave_values, calendar_values, display_fields, record_change
 from .entry_colors import builtin_entry_labels, day_badge, day_label, entry_kind_names, entry_name_taken, leave_label, lock_entry_labels
 from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, next_workday, queue_request_notices, send_test_reminder
 
@@ -43,7 +44,9 @@ def member_requests(user):
 
 
 def labeled_requests(queryset, names=None):
-    items = list(queryset)
+    items = list(queryset.annotate(has_individual_pay=Exists(
+        Day.objects.filter(source_id=OuterRef("pk"), is_paid__isnull=False),
+    )))
     if items:
         names = names if names is not None else entry_kind_names()
         for item in items:
@@ -182,7 +185,10 @@ def leave_balance(request, pk=None):
             messages.success(request, "Annual allowance saved.")
             return redirect(reverse("member_balance", args=[member.pk], query={"year": saved_year}))
 
-    balance_rows = balances(member, year)
+    history = list(Day.objects.filter(
+        worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"],
+    ).select_related("entry_type").order_by("date"))
+    balance_rows = balances(member, year, days=history)
     if request.user.is_staff:
         current = AllowanceSettings(initial=initial)
         for row in balance_rows:
@@ -197,14 +203,14 @@ def leave_balance(request, pk=None):
         kind = allowance_kinds[row["field"]]
         if names[kind] != defaults[kind]:
             row["label"] = names[kind]
-    history = list(Day.objects.filter(
-        worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"],
-    ).select_related("entry_type").order_by("date"))
     for day in history:
         day.calendar_badge = day_badge(day, builtin_labels)
         day.display_label = day_label(day, names)
+    used_days = sum(row["used"] for row in balance_rows)
+    reserved_days = sum(row["reserved"] for row in balance_rows)
     return render(request, "balance.html", {"member": member, "year": year, "form": submitted,
-        "balance_rows": balance_rows, "history": history})
+        "balance_rows": balance_rows, "history": history, "used_days": used_days,
+        "reserved_days": reserved_days, "total_days": used_days + reserved_days})
 
 
 @login_required
@@ -462,6 +468,56 @@ def entry(request):
     })
 
 
+@admin
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def edit_entry(request, pk):
+    entries = Day.objects.exclude(kind="holiday", source__isnull=True).select_related("worker", "entry_type")
+    day = get_object_or_404(entries, pk=pk)
+    source = None
+    if request.method == "POST":
+        if day.source_id:
+            # Undo and delete also lock the approval before touching its calendar days.
+            source = get_object_or_404(LeaveRequest.objects.select_for_update(), pk=day.source_id, status="approved")
+        day = get_object_or_404(entries.select_for_update(of=("self",)), pk=pk)
+
+    filters = {key: request.GET[key] for key in ("osoba", "rola") if key in request.GET}
+    calendar_url = reverse("calendar", query={**filters, "dan": day.date.isoformat()})
+    version = salted_hmac("tracker-entry-edit", repr((day.pk, day.date, day.kind, day.is_paid, day.source_id)),
+                          algorithm="sha256").hexdigest()
+    if request.method == "POST" and request.POST.get("version") != version:
+        messages.error(request, "This entry changed. Open it again to see the latest details.")
+        return redirect(calendar_url)
+
+    label = day_label(day, entry_kind_names())
+    form = CalendarEntryEdit(
+        request.POST if request.method == "POST" else None,
+        initial={"date": day.date, "is_paid": {None: "", True: "true", False: "false"}[day.is_paid]},
+        date_style=date_style(request.user), approved=bool(day.source_id),
+    )
+    if request.method == "POST" and form.is_valid():
+        new_date, paid = form.cleaned_data["date"], form.cleaned_data["is_paid"]
+        try:
+            with transaction.atomic():
+                entries.filter(pk=pk).update(date=new_date, is_paid=paid)
+                if source:
+                    statuses = set(Day.objects.filter(source=source).values_list("is_paid", flat=True).distinct())
+                    source.is_paid = statuses.pop() if len(statuses) == 1 else None
+                    source.save(update_fields=["is_paid"])
+                record_change(request.user, "Calendar entry edited", label,
+                              before=calendar_values(day.date, day.date, [(day.worker, day.is_paid)]),
+                              after=calendar_values(new_date, new_date, [(day.worker, paid)]))
+        except IntegrityError:
+            form.add_error("date", "This member already has an entry on that date.")
+        else:
+            messages.success(request, "Entry saved.")
+            return redirect(reverse("calendar", query={**filters, "dan": new_date.isoformat()}))
+
+    return render(request, "entry_edit.html", {
+        "day": day, "label": label, "form": form, "calendar_url": calendar_url, "version": version,
+    })
+
+
 @login_required
 def mine(request):
     items = member_requests(request.user).select_related("reviewer").order_by("-pk")
@@ -550,7 +606,7 @@ def delete_request(request, pk):
         else:
             if item.status == "approved" and not item.slack_test_started_by_id:
                 record_change(request.user, "Approved leave deleted", leave_label(item),
-                              before=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
+                              before=approved_leave_values(item))
             Day.objects.filter(source=item).delete()
             item.delete()
             messages.success(request, "Request deleted.")
@@ -569,7 +625,7 @@ def undo_decision(request, pk):
                                        comment=item.comment, reversed_by=request.user, is_paid=item.is_paid)
         if item.status == "approved":
             record_change(request.user, "Leave approval undone", leave_label(item),
-                          before=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
+                          before=approved_leave_values(item))
         Day.objects.filter(source=item).delete()
         item.status = "pending"
         item.reviewer = item.decided = None

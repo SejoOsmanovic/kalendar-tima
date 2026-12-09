@@ -27,6 +27,7 @@ urlpatterns = [
     path("odjava/", LogoutView.as_view(), name="logout"),
     path("trazi/", views.ask, name="ask"),
     path("unos/", views.entry, name="entry"),
+    path("unos/<int:pk>/edit/", views.edit_entry, name="edit_entry"),
     path("unos/vrsta/<int:pk>/boja/", views.type_color, name="type_color"),
     path("unos/oznaka/<slug:kind>/boja/", views.type_color, name="builtin_type_color"),
     path("holidays/", holidays.holiday_list, name="holidays"),

@@ -45,6 +45,13 @@ def calendar_values(start, end, assignments, *, holiday_name=None):
     return values
 
 
+def approved_leave_values(item):
+    values = calendar_values(item.start, item.end, [(item.worker, item.is_paid)])
+    if item.is_paid is None and item.day_set.filter(is_paid__isnull=False).exists():
+        values["Pay status"] = "Varies by day"
+    return values
+
+
 def display_fields(change):
     labels = set(change.before) | set(change.after)
     ordered = sorted(labels, key=lambda label: (FIELD_ORDER.index(label) if label in FIELD_ORDER else len(FIELD_ORDER), label))

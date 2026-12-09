@@ -27,7 +27,13 @@ class AnnualBalanceTests(TestCase):
         self.assertEqual(rows[2]["remaining"], 1)
         self.assertIsNone(balances(self.worker, 2027)[0]["remaining"])
         self.client.force_login(self.worker)
-        self.assertContains(self.client.get("/balances/?year=2026"), "Weekend · not counted")
+        page = self.client.get("/balances/?year=2026")
+        self.assertContains(page, "Weekend · not counted")
+        self.assertContains(page, "<strong>Total</strong>")
+        self.assertContains(page, "<strong>5 days</strong>")
+        self.assertContains(page, '<p class="helptext">2 used · 3 reserved</p>')
+        self.assertContains(self.client.get("/balances/?year=2027"), "<strong>1 day</strong>")
+        self.assertContains(self.client.get("/balances/?year=2028"), "<strong>0 days</strong>")
 
     def test_permissions_validation_and_year_isolation(self):
         url = f"/tim/{self.worker.pk}/balances/?year=2026"

@@ -33,5 +33,12 @@
 <p>Allowances are set separately for each calendar year. There is no automatic carry-over. Calendar entries remain visible on weekends but do not use allowance. Balances track usage; they do not block approval when an allowance is exceeded.</p>
 <section class="panel pad"><h2>Approved and scheduled days</h2>
 {% for day in history %}<div class="record"><span>{{ day.date|date:date_format }} · <span class="tag {{ day.calendar_badge }}">{{ day.display_label }}</span></span><span>{% if day.date.weekday < 5 %}1 day{% else %}Weekend · not counted{% endif %}</span></div>{% empty %}<p>No days recorded for this year.</p>{% endfor %}
+<div class="record">
+  <div>
+    <strong>Total</strong>
+    {% if reserved_days %}<p class="helptext">{{ used_days }} used · {{ reserved_days }} reserved</p>{% endif %}
+  </div>
+  <strong>{{ total_days }} day{{ total_days|pluralize }}</strong>
+</div>
 </section>
 {% endblock %}
