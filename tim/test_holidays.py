@@ -51,7 +51,8 @@ class HolidayManagementTests(TestCase):
         unrelated = self.holiday(self.admin, name="Separate holiday")
         edit_url = reverse("edit_holiday", args=[keep.pk])
         response = self.client.get(edit_url)
-        self.assertContains(response, "2 team members")
+        self.assertContains(response, 'aria-haspopup="dialog">Delete holiday</a>')
+        self.assertContains(response, "Delete this holiday for 2 team members?")
         self.assertRedirects(self.client.post(edit_url, {
             "version": response.context["version"], "action": "save", "start": "04/13/2027",
             "holiday_name": "Rescheduled holiday", "is_paid": "true", "workers": [self.first.pk, self.admin.pk],
@@ -85,7 +86,11 @@ class HolidayManagementTests(TestCase):
         chosen = self.holiday(self.first)
         other = self.holiday(self.second)
         url = reverse("edit_holiday", args=[chosen.pk], query={"member": "1"})
-        version = self.client.get(url).context["version"]
+        page = self.client.get(url)
+        self.assertContains(page, 'aria-haspopup="dialog">Delete day</a>')
+        self.assertContains(page, "Are you sure you want to delete this day?")
+        self.assertContains(page, "First · 04/12/2027 · Spring holiday")
+        version = page.context["version"]
         self.assertRedirects(self.client.post(url, {
             "version": version, "action": "save", "start": "04/13/2027",
             "holiday_name": "Individual holiday", "is_paid": "", "workers": [self.admin.pk],

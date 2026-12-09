@@ -1,28 +1,22 @@
 {% extends "base.html" %}
 {% block body %}
 <p><a href="{{ list_url }}">← Holidays</a></p>
-<h1>Edit holiday</h1>
+<h1 id="entry-edit-heading">Edit holiday</h1>
 <p>{{ holiday.holiday_name|default:"Holiday" }} · {{ holiday.date|date:date_format }} ·
   {% if individual %}{{ holiday.worker.get_full_name|default:holiday.worker.username }}{% else %}{{ member_count }} team member{{ member_count|pluralize }}{% endif %}
 </p>
 <form method="post" class="panel pad narrow">
   {% csrf_token %}
   <input type="hidden" name="version" value="{{ version }}">
+  <div class="actions entry-edit-toolbar">
+    <a id="delete-day-trigger" class="button light entry-delete-trigger" href="#delete-day-dialog"
+       aria-haspopup="dialog">{% if individual %}Delete day{% else %}Delete holiday{% endif %}</a>
+  </div>
   {{ form.as_p }}
   <div class="actions">
     <button name="action" value="save">Save holiday</button>
     <a href="{{ list_url }}">Cancel</a>
   </div>
 </form>
-<details class="panel pad narrow">
-  <summary>Delete holiday</summary>
-  <form method="post">
-    {% csrf_token %}
-    <input type="hidden" name="version" value="{{ version }}">
-    <p>Remove this holiday on {{ holiday.date|date:date_format }} for
-      {% if individual %}{{ holiday.worker.get_full_name|default:holiday.worker.username }}{% else %}{{ member_count }} team member{{ member_count|pluralize }}{% endif %}?
-    </p>
-    <button name="action" value="delete">Confirm deletion</button>
-  </form>
-</details>
+{% include "calendar_delete_dialog.html" with entry_date=holiday.date entry_label=holiday.holiday_name|default:"Holiday" member_name=holiday.worker.get_full_name|default:holiday.worker.username %}
 {% endblock %}
