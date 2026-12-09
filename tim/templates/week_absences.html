@@ -1,0 +1,8 @@
+<ul class="week-list">
+  {% for row in entries %}
+  <li class="week-absence">
+    <strong>{{ row.worker.get_full_name|default:row.worker.username }}</strong>
+    <span class="tag {{ row.calendar_badge }}">{{ row.label }}</span>
+  </li>
+  {% endfor %}
+</ul>

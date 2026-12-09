@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date
 
 from django.contrib import messages
@@ -11,6 +12,7 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_safe
 
+from .change_history import calendar_values, record_change
 from .forms import BulkHolidayForm, HolidayEdit
 from .models import Day
 from .views import admin, date_style, insert_days, name
@@ -46,7 +48,7 @@ def holiday_list(request):
 
 
 @transaction.atomic
-def assign_team_holidays(holidays, *, is_paid):
+def assign_team_holidays(holidays, *, is_paid, actor):
     workers = User.objects.filter(is_active=True, pending_registration__isnull=True).only(
         "id", "first_name", "last_name", "username",
     ).order_by("pk")
@@ -62,12 +64,18 @@ def assign_team_holidays(holidays, *, is_paid):
 
     dates = sorted(holidays.items())
     entries = [
-        Day(worker_id=member_id, date=day, kind="holiday", holiday_name=holiday_name, is_paid=is_paid)
-        for member_id in members
+        Day(worker=worker, date=day, kind="holiday", holiday_name=holiday_name, is_paid=is_paid)
+        for member_id, worker in members.items()
         for day, holiday_name in dates
         if (member_id, day) not in saved
     ]
     Day.objects.bulk_create(entries, batch_size=1000)
+    new_members = defaultdict(list)
+    for entry in entries:
+        new_members[entry.date].append((entry.worker, entry.is_paid))
+    for day, assignments in sorted(new_members.items()):
+        record_change(actor, "Holiday assigned", holidays[day] or "Holiday",
+                      after=calendar_values(day, day, assignments, holiday_name=holidays[day]))
     return len(entries)
 
 
@@ -84,7 +92,7 @@ def add_holidays(request, year):
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
-            added = assign_team_holidays(data["holidays"], is_paid=data["is_paid"])
+            added = assign_team_holidays(data["holidays"], is_paid=data["is_paid"], actor=request.user)
         except ValidationError as exc:
             form.add_error("holidays", exc)
         except IntegrityError:
@@ -103,6 +111,12 @@ def holiday_version(entries):
     return salted_hmac("tracker-holiday-edit", repr(snapshot), algorithm="sha256").hexdigest()
 
 
+def holiday_values(entries):
+    first = entries[0]
+    return calendar_values(first.date, first.date, ((entry.worker, entry.is_paid) for entry in entries),
+                           holiday_name=first.holiday_name)
+
+
 @admin
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
@@ -112,7 +126,9 @@ def edit_holiday(request, pk):
     group = manual_holidays().filter(pk=pk) if individual else manual_holidays().filter(
         date=holiday.date, holiday_name=holiday.holiday_name,
     )
-    entries = list((group.select_for_update() if request.method == "POST" else group).order_by("pk"))
+    if request.method == "POST":
+        group = group.select_related("worker").select_for_update(of=("self",))
+    entries = list(group.order_by("pk"))
     version = holiday_version(entries)
     list_url = reverse("holidays", query={"year": holiday.date.year})
     if not entries or (request.method == "POST" and request.POST.get("version") != version):
@@ -135,6 +151,7 @@ def edit_holiday(request, pk):
         saved_entries = Day.objects.filter(pk__in=[entry.pk for entry in entries])
         if action == "delete":
             saved_entries.delete()
+            record_change(request.user, "Holiday deleted", holiday.holiday_name or "Holiday", before=holiday_values(entries))
             messages.success(request, "Holiday deleted.")
             return redirect(list_url)
         if action != "save":
@@ -153,6 +170,9 @@ def edit_holiday(request, pk):
                     saved_entries.exclude(worker_id__in=selected_ids).delete()
                     saved_entries.filter(worker_id__in=selected_ids).update(**changes)
                     insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=changes.get("is_paid"))
+                    updated = list(manual_holidays().filter(worker_id__in=selected_ids, date=start).select_related("worker"))
+                    record_change(request.user, "Holiday edited", holiday.holiday_name or "Holiday",
+                                  before=holiday_values(entries), after=holiday_values(updated))
             except IntegrityError:
                 form.add_error(None, "A selected member already has an absence on that date. The holiday was not changed.")
             else:

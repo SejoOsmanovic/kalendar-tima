@@ -126,6 +126,18 @@ class AnnualAllowance(models.Model):
         constraints = [models.UniqueConstraint(fields=["worker", "year"], name="one_allowance_per_year")]
 
 
+class AdminChange(models.Model):
+    actor_name = models.CharField(max_length=455)
+    action = models.CharField(max_length=40)
+    subject = models.CharField(max_length=330)
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+
+
 class SlackReminderDelivery(models.Model):
     absence_date = models.DateField()
     recipient_id = models.CharField(max_length=32, blank=True, default="")
@@ -135,6 +147,21 @@ class SlackReminderDelivery(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["absence_date", "recipient_id"], name="one_slack_reminder_per_recipient")
+        ]
+
+
+class SlackRequestNotice(models.Model):
+    request = models.ForeignKey(LeaveRequest, on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    status = models.CharField(max_length=12)
+    recipient_id = models.CharField(max_length=32)
+    completed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request", "revision", "status", "recipient_id"], name="one_slack_notice_per_request_event",
+            ),
         ]
 
 

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="top">
+  <div><small>ADMINISTRATION</small><h1>Change history</h1></div>
+  <a class="button light" href="{% url 'team' %}">Back to Team</a>
+</div>
+{% for change in page %}
+<article class="panel pad">
+  <h2>{{ change.action }} · {{ change.subject }}</h2>
+  <p class="helptext">{{ change.actor_name }} · <time datetime="{{ change.created_at|date:'c' }}">{{ change.created_at|date:date_format }} {{ change.created_at|time:"H:i e" }}</time></p>
+  <table class="change-values" aria-label="Values before and after the change">
+    <thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+    <tbody>
+      {% for field in change.display_fields %}
+      <tr{% if field.changed %} class="value-changed"{% endif %}>
+        <th scope="row">{{ field.label }}</th>
+        <td>{% if field.is_date and field.before %}{{ field.before|date:date_format }}{% elif field.before == '' %}<em>Unnamed</em>{% else %}{{ field.before|default_if_none:"—" }}{% endif %}</td>
+        <td>{% if field.is_date and field.after %}{{ field.after|date:date_format }}{% elif field.after == '' %}<em>Unnamed</em>{% else %}{{ field.after|default_if_none:"—" }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
+{% empty %}
+<div class="panel pad">No changes recorded yet.</div>
+{% endfor %}
+{% if page.paginator.num_pages > 1 %}
+<nav class="actions" aria-label="Change history pages">
+  {% if page.has_previous %}<a class="button light" href="?page={{ page.previous_page_number }}">Newer changes</a>{% endif %}
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a class="button light" href="?page={{ page.next_page_number }}">Older changes</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

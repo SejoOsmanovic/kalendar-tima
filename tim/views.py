@@ -8,19 +8,22 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from .forms import Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
 from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
-from .models import AnnualAllowance, SICK_DAY_LABEL, is_sick_day_name
+from .models import AdminChange, AnnualAllowance, SICK_DAY_LABEL, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
-from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, send_test_reminder
+from .change_history import calendar_values, display_fields, record_change
+from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, queue_request_notices, send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
 ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
@@ -88,6 +91,15 @@ def name(user):
     return user.get_full_name() or user.username
 
 
+@admin
+@require_safe
+def change_history(request):
+    page = Paginator(AdminChange.objects.all(), 25).get_page(request.GET.get("page"))
+    for change in page:
+        change.display_fields = list(display_fields(change))
+    return render(request, "change_history.html", {"page": page})
+
+
 @login_required
 def leave_balance(request, pk=None):
     member = get_object_or_404(User, pk=pk or request.user.pk)
@@ -115,7 +127,14 @@ def leave_balance(request, pk=None):
         if submitted.is_valid():
             data = submitted.cleaned_data.copy()
             saved_year = data.pop("year")
-            AnnualAllowance.objects.update_or_create(worker=member, year=saved_year, defaults=data)
+            with transaction.atomic():
+                User.objects.select_for_update().get(pk=member.pk)
+                previous = AnnualAllowance.objects.filter(worker=member, year=saved_year).first()
+                saved, _ = AnnualAllowance.objects.update_or_create(worker=member, year=saved_year, defaults=data)
+                labels = {key: AllowanceSettings.base_fields[key].label for key in ALLOWANCE_FIELDS}
+                record_change(request.user, "Annual allowance", f"{name(member)} · {saved_year}",
+                              before={label: getattr(previous, key) for key, label in labels.items()} if previous else None,
+                              after={label: getattr(saved, key) for key, label in labels.items()})
             messages.success(request, "Annual allowance saved.")
             return redirect(reverse("member_balance", args=[member.pk], query={"year": saved_year}))
 
@@ -150,7 +169,11 @@ def calendar_view(request):
     )
     sick_badge = sick_type.badge_class if sick_type else "sick"
     dates = list(Calendar().itermonthdates(selected.year, selected.month))
-    rows = Day.objects.filter(date__range=(dates[0], dates[-1])).select_related("worker__job__role", "entry_type").order_by("worker__first_name", "worker__username")
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+    rows = Day.objects.filter(
+        Q(date__range=(dates[0], dates[-1])) | Q(date__range=(week_start, week_end)),
+    ).select_related("worker__job__role", "entry_type").order_by("worker__first_name", "worker__username")
     if person:
         rows = rows.filter(worker_id=person)
     if role:
@@ -159,6 +182,21 @@ def calendar_view(request):
     for row in rows:
         row.calendar_badge = sick_badge if row.kind == "sick" else row.badge_class
         days[row.date].append(row)
+
+    week_absences = {}
+    holiday_counts = defaultdict(int)
+    for offset in range(7):
+        day = week_start + timedelta(days=offset)
+        absences = []
+        for row in days[day]:
+            if row.kind == "holiday":
+                holiday_counts[day, row.holiday_name] += 1
+            elif day >= today:
+                absences.append(row)
+        if absences:
+            week_absences[day] = absences
+    week_holidays = [(day, title or "Holiday", count) for (day, title), count in sorted(holiday_counts.items())]
+
     cells = []
     for day in dates:
         day_rows = days[day]
@@ -188,6 +226,8 @@ def calendar_view(request):
         "prev": (first-timedelta(days=1)).replace(day=1), "next": (first+timedelta(days=32)).replace(day=1),
         "people": User.objects.filter(pending_registration__isnull=True).order_by("first_name","username"), "person": person, "cells": cells,
         "roles": JobRole.objects.all(), "role": role, "rows": days[selected],
+        "week_start": week_start, "week_end": week_end, "today_absences": week_absences.pop(today, []),
+        "upcoming_absences": week_absences.items(), "week_holidays": week_holidays,
         "legend": legend, "entry_shortcuts": entry_shortcuts, "quick_entry_options": quick_entry_options})
 
 
@@ -201,7 +241,9 @@ def ask(request):
     initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
     form = Ask(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial=initial)
     if request.method == "POST" and form.is_valid():
-        LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
+        with transaction.atomic():
+            item = LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
+            queue_request_notices(item, request.build_absolute_uri("/"))
         messages.success(request, "Your request has been submitted.")
         return redirect("mine")
     return render(request, "form.html", {"form": form, "title": "Request time off", "button": "Submit request"})
@@ -250,10 +292,16 @@ def entry(request):
         data = form.cleaned_data
         try:
             with transaction.atomic():
-                workers = User.objects.filter(is_active=True) if data["scope"] == "all" else data["workers"]
+                eligible = User.objects.filter(is_active=True) if data["scope"] == "all" else data["workers"]
+                workers = list(eligible.order_by("pk"))
                 kind, _, type_id = data["kind"].partition("-")
-                insert_days(workers.order_by("pk"), data["start"], data["end"], kind, entry_type_id=type_id or None, is_paid=data["is_paid"],
-                            holiday_name=data["holiday_name"] if data["kind"] == "holiday" else "")
+                holiday_name = data["holiday_name"] if kind == "holiday" else None
+                insert_days(workers, data["start"], data["end"], kind, entry_type_id=type_id or None, is_paid=data["is_paid"],
+                            holiday_name=holiday_name or "")
+                record_change(request.user, "Calendar entry added", dict(form.fields["kind"].choices)[data["kind"]],
+                              after=calendar_values(data["start"], data["end"],
+                                                    ((worker, data["is_paid"]) for worker in workers),
+                                                    holiday_name=holiday_name))
         except IntegrityError:
             form.add_error(None, "A selected member already has an absence on one of these dates. No entries were saved.")
         else:
@@ -312,9 +360,12 @@ def decide(request, pk):
             if not changed:
                 messages.info(request, "This request has already been reviewed or withdrawn.")
             else:
+                item = LeaveRequest.objects.select_related("worker").get(pk=pk)
                 if choice == "approved":
-                    item = LeaveRequest.objects.select_related("worker").get(pk=pk)
                     insert_days([item.worker], item.start, item.end, item.kind, item, is_paid=item.is_paid)
+                    record_change(request.user, "Leave approved", item.get_kind_display(),
+                                  after=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
+                queue_request_notices(item, request.build_absolute_uri("/"))
                 messages.success(request, "Decision saved.")
     except IntegrityError:
         messages.error(request, "This member already has time off during this period. The request is still pending.")
@@ -331,6 +382,9 @@ def delete_request(request, pk):
         elif item.status != request.POST.get("status") or str(item.revision) != request.POST.get("revision"):
             messages.info(request, "The request has changed. Review it before deleting.")
         else:
+            if item.status == "approved":
+                record_change(request.user, "Approved leave deleted", item.get_kind_display(),
+                              before=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
             Day.objects.filter(source=item).delete()
             item.delete()
             messages.success(request, "Request deleted.")
@@ -347,6 +401,9 @@ def undo_decision(request, pk):
             return redirect("queue")
         item.reversed_decisions.create(status=item.status, reviewer_id=item.reviewer_id, decided=item.decided,
                                        comment=item.comment, reversed_by=request.user, is_paid=item.is_paid)
+        if item.status == "approved":
+            record_change(request.user, "Leave approval undone", item.get_kind_display(),
+                          before=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
         Day.objects.filter(source=item).delete()
         item.status = "pending"
         item.reviewer = item.decided = None

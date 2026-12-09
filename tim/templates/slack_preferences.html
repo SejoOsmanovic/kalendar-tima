@@ -12,20 +12,22 @@
     <p>Slack reminders are unavailable. Ask an administrator to finish the Slack setup.</p>
   {% elif subscription %}
     <p>Connected Slack member ID <strong>{{ subscription.member_id }}</strong></p>
-    <p>Reminders are {% if receiving_reminders %}on{% else %}paused{% endif %}.</p>
+    <p>Days off reminders are {% if receiving_reminders %}on{% else %}paused{% endif %}. Request notifications are {% if subscription.enabled or primary_admin %}on{% else %}paused{% endif %}.</p>
     {% if primary_admin %}
     <p>Slack reminders stay on for the main administrator.</p>
     {% else %}
     <form method="post">
       {% csrf_token %}
-      {% if receiving_reminders %}
-        <button name="action" value="disable" class="light">Pause reminders</button>
+      {% if subscription.enabled %}
+        <button name="action" value="disable" class="light">Pause Slack notifications</button>
+        {% if not receiving_reminders %}<button name="action" value="enable">Turn on Days off reminders</button>{% endif %}
       {% else %}
-        <button name="action" value="enable">Turn on reminders</button>
+        <button name="action" value="enable">Turn on Slack notifications</button>
       {% endif %}
     </form>
     {% endif %}
   {% else %}
+    <p>Connect Slack to receive decisions on your requests{% if user.is_staff or roles %} and new requests you can review{% endif %}.</p>
     {% if waiting_for_code or code_form.errors %}
       <form method="post">
         {% csrf_token %}

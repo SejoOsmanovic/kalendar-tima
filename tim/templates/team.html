@@ -1,4 +1,10 @@
-{% extends "base.html" %}{% block body %}<small>ADMINISTRATION</small><h1>Team members</h1>{% if registrations %}<section class="panel pad"><h2>Pending registrations</h2>{% for r in registrations %}<div class="record"><div><strong>{{ r.user.get_full_name }}</strong><p>{{ r.user.email }}</p>{% include "role_badge.html" with role=r.user.job.role %}</div><form method="post" action="{% url 'approve_member' r.user_id %}">{% csrf_token %}<button>Approve access</button></form></div>{% endfor %}</section>{% endif %}<div class="layout"><section class="panel pad"><h2>Members and administrators</h2>{% for m in members %}<div class="record"><div><strong>{{ m.get_full_name|default:m.username }}</strong><p><a href="{% url 'member_balance' m.pk %}">Annual leave balance</a></p><p>{{ m.username }} · {% include "role_badge.html" with role=m.job.role %}{% if m.is_staff %} · Administrator{% elif m.approval_roles.all %} · Approves: {{ m.approval_roles.all|join:", " }}{% endif %}{% if not m.is_active %} · Archived{% endif %}</p></div>
+{% extends "base.html" %}
+{% block body %}
+<div class="top">
+  <div><small>ADMINISTRATION</small><h1>Team members</h1></div>
+  <a class="button light" href="{% url 'change_history' %}">Change history</a>
+</div>
+{% if registrations %}<section class="panel pad"><h2>Pending registrations</h2>{% for r in registrations %}<div class="record"><div><strong>{{ r.user.get_full_name }}</strong><p>{{ r.user.email }}</p>{% include "role_badge.html" with role=r.user.job.role %}</div><form method="post" action="{% url 'approve_member' r.user_id %}">{% csrf_token %}<button>Approve access</button></form></div>{% endfor %}</section>{% endif %}<div class="layout"><section class="panel pad"><h2>Members and administrators</h2>{% for m in members %}<div class="record"><div><strong>{{ m.get_full_name|default:m.username }}</strong><p><a href="{% url 'member_balance' m.pk %}">Annual leave balance</a></p><p>{{ m.username }} · {% include "role_badge.html" with role=m.job.role %}{% if m.is_staff %} · Administrator{% elif m.approval_roles.all %} · Approves: {{ m.approval_roles.all|join:", " }}{% endif %}{% if not m.is_active %} · Archived{% endif %}</p></div>
 {% if m.pk in slack_test_members or slack_main_test_available and m.is_active %}
 <form class="actions" action="{% url 'send_member_slack_test' m.pk %}" method="post">
   {% csrf_token %}

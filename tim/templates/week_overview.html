@@ -1,0 +1,43 @@
+<section class="panel pad week-overview" aria-labelledby="week-overview-title">
+  <div class="actions week-heading">
+    <div>
+      <h2 id="week-overview-title">Who's out this week</h2>
+      <p class="helptext">{{ week_start|date:date_format }} – {{ week_end|date:date_format }}</p>
+    </div>
+    <a href="#calendar-filters">Filter by role or member</a>
+  </div>
+  <div class="week-columns">
+    <section>
+      <h3>Today</h3>
+      {% if today_absences %}
+        {% include "week_absences.html" with entries=today_absences %}
+      {% else %}
+        <p class="helptext">No individual absences today.</p>
+      {% endif %}
+    </section>
+    <section>
+      <h3>Later this week</h3>
+      {% for day, entries in upcoming_absences %}
+        <h4><a href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">{{ day|date:"l" }} · {{ day|date:date_format }}</a></h4>
+        {% include "week_absences.html" %}
+      {% empty %}
+        <p class="helptext">No upcoming individual absences this week.</p>
+      {% endfor %}
+    </section>
+    <section>
+      <h3>Holidays</h3>
+      {% if week_holidays %}
+      <ul class="week-list">
+        {% for day, title, count in week_holidays %}
+        <li class="week-holiday">
+          <a href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}"><span class="tag holiday">{{ title }}</span></a>
+          <span class="helptext">{{ day|date:"D" }} {{ day|date:date_format }} · {{ count }} member{{ count|pluralize }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+        <p class="helptext">No holidays this week.</p>
+      {% endif %}
+    </section>
+  </div>
+</section>

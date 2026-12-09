@@ -1,11 +1,13 @@
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from html import escape
+from urllib.parse import urljoin
 
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.urls import reverse
@@ -16,10 +18,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .models import Day, SlackReminderDelivery, SlackSubscription
+from .models import Day, LeaveRequest, SlackReminderDelivery, SlackRequestNotice, SlackSubscription
 
 logger = logging.getLogger(__name__)
 SLACK_MEMBER_ID_PATTERN = r"^[UW][A-Z0-9]{1,31}$"
+request_notice_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slack-request-notices")
 
 CROWDED_SAMPLE_NAMES = (
     "Ari Linden",
@@ -133,6 +136,82 @@ def main_admin_reminder_target():
     )
 
 
+def request_notice_recipients(item):
+    subscriptions = active_slack_subscriptions()
+    if item.status != "pending":
+        return set(subscriptions.filter(user_id=item.worker_id).values_list("member_id", flat=True))
+
+    reviewers = subscriptions.filter(
+        Q(user__is_staff=True) | Q(user__approval_roles__memberrole__user_id=item.worker_id),
+    ).exclude(user_id=item.worker_id)
+    recipients = set(reviewers.values_list("member_id", flat=True))
+    primary = settings.SLACK_RECIPIENT_ID
+    if re.fullmatch(SLACK_MEMBER_ID_PATTERN, primary) and not SlackSubscription.objects.filter(member_id=primary).exists():
+        recipients.add(primary)
+    return recipients
+
+
+def queue_request_notices(item, site_url):
+    if not settings.SLACK_BOT_TOKEN:
+        return
+    recipients = request_notice_recipients(item)
+    if recipients:
+        SlackRequestNotice.objects.bulk_create([
+            SlackRequestNotice(request=item, revision=item.revision, status=item.status, recipient_id=recipient)
+            for recipient in sorted(recipients)
+        ], ignore_conflicts=True)
+        transaction.on_commit(lambda: request_notice_worker.submit(deliver_request_notices_in_background, item.pk, site_url),
+                              robust=True)
+
+
+def request_notice_message(item, site_url):
+    start = format_date(item.start, "M j, Y")
+    period = start if item.start == item.end else f"{start} – {format_date(item.end, 'M j, Y')}"
+    if item.status == "pending":
+        worker_name = item.worker.get_full_name() or item.worker.username
+        title = f"New time-off request from {escape(' '.join(worker_name.split()), quote=False)}"
+        route, link_label = "queue", "Review the request"
+    else:
+        decision = "approved" if item.status == "approved" else "declined"
+        title = f"Your time-off request was {decision}"
+        route, link_label = "mine", "View your request"
+    link = urljoin(site_url, reverse(route) + f"#request-{item.pk}")
+    return f"{title}\n{item.get_kind_display()} · {period}\n\n{link_label} {link}"
+
+
+def deliver_request_notices(site_url, *, request_id=None):
+    pending = SlackRequestNotice.objects.filter(completed_at__isnull=True).order_by("pk")
+    if request_id is not None:
+        pending = pending.filter(request_id=request_id)
+    delivered = True
+    for notice_id, item_id in list(pending.values_list("pk", "request_id")):
+        try:
+            with transaction.atomic():
+                # Lock the request first, as decision, undo and delete do.
+                item = LeaveRequest.objects.select_for_update(of=("self",)).select_related("worker").filter(pk=item_id).first()
+                notice = pending.select_for_update().filter(pk=notice_id).first()
+                if item is None or notice is None:
+                    continue
+                if (notice.status == item.status and notice.revision == item.revision
+                        and notice.recipient_id in request_notice_recipients(item)):
+                    send_dm(request_notice_message(item, site_url), recipient=notice.recipient_id)
+                notice.completed_at = timezone.now()
+                notice.save(update_fields=["completed_at"])
+        except SlackDeliveryError as exc:
+            logger.warning("Slack request notice delivery failed. %s", exc)
+            delivered = False
+    return delivered
+
+
+def deliver_request_notices_in_background(request_id, site_url):
+    try:
+        deliver_request_notices(site_url, request_id=request_id)
+    except Exception:
+        logger.exception("Could not process queued Slack request notices.")
+    finally:
+        connections.close_all()
+
+
 def send_next_workday_reminders(request):
     today = timezone.localdate()
     if today.weekday() >= 5:
@@ -198,7 +277,9 @@ def reminder(request, sample=None):
     if not settings.SLACK_BOT_TOKEN:
         return HttpResponse(status=409)
     if not sample:
-        return HttpResponse(status=204 if send_next_workday_reminders(request) else 502)
+        reminders_delivered = send_next_workday_reminders(request)
+        requests_delivered = deliver_request_notices(request.build_absolute_uri("/"))
+        return HttpResponse(status=204 if reminders_delivered and requests_delivered else 502)
     if not re.fullmatch(SLACK_MEMBER_ID_PATTERN, settings.SLACK_RECIPIENT_ID):
         return HttpResponse(status=409)
     names = CROWDED_SAMPLE_NAMES if sample == "group" else ("Sample team member",)

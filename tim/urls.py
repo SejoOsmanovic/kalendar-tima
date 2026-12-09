@@ -34,6 +34,7 @@ urlpatterns = [
     path("zahtjevi/<int:pk>/undo/", views.undo_decision, name="undo_decision"),
     path("zahtjevi/<int:pk>/odluka/", views.decide, name="decide"),
     path("tim/", views.team, name="team"),
+    path("tim/change-history/", views.change_history, name="change_history"),
     path("tim/pending-count/", views.registration_count, name="registration_count"),
     path("tim/<int:pk>/slack-test/", views.send_member_slack_test, name="send_member_slack_test"),
     path("tim/<int:pk>/approval-roles/", views.approval_scope, name="approval_scope"),
