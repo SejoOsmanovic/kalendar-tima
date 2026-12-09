@@ -19,10 +19,11 @@ from django.views.decorators.http import require_POST, require_safe
 
 from .forms import Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
 from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
-from .models import AdminChange, AnnualAllowance, SICK_DAY_LABEL, SlackRequestNotice, is_sick_day_name
+from .models import AdminChange, AnnualAllowance, EntryKindColor, SICK_DAY_LABEL, SlackRequestNotice, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
 from .change_history import calendar_values, display_fields, record_change
+from .entry_colors import builtin_entry_labels, day_badge
 from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, next_workday, queue_request_notices, send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
@@ -104,6 +105,23 @@ def change_history(request):
     return render(request, "change_history.html", {"page": page})
 
 
+@admin
+@require_safe
+def admin_settings(request):
+    entry_types = list(EntryType.objects.all())
+    color_labels = [
+        {**label, "url": reverse("builtin_type_color", args=[kind])}
+        for kind, label in builtin_entry_labels(entry_types).items()
+    ]
+    color_labels += [
+        {"name": item.name, "badge_class": item.badge_class, "color": item.color, "url": reverse("type_color", args=[item.pk])}
+        for item in entry_types if not is_sick_day_name(item.name)
+    ]
+    return render(request, "admin_settings.html", {
+        "roles": JobRole.objects.all(), "colors": JobRole.COLORS, "color_labels": color_labels,
+    })
+
+
 @login_required
 def leave_balance(request, pk=None):
     member = get_object_or_404(User, pk=pk or request.user.pk)
@@ -149,9 +167,15 @@ def leave_balance(request, pk=None):
             category = row["field"]
             form = submitted if submitted is not None and category in submitted.fields else current
             row["allowance_input"] = form[category]
+    history = list(Day.objects.filter(
+        worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"],
+    ).select_related("entry_type").order_by("date"))
+    if history:
+        builtin_labels = builtin_entry_labels(EntryType.objects.all())
+        for day in history:
+            day.calendar_badge = day_badge(day, builtin_labels)
     return render(request, "balance.html", {"member": member, "year": year, "form": submitted,
-        "balance_rows": balance_rows,
-        "history": Day.objects.filter(worker=member, date__year=year, kind__in=["free", "vacation", "sick", "holiday"]).order_by("date")})
+        "balance_rows": balance_rows, "history": history})
 
 
 @login_required
@@ -166,12 +190,7 @@ def calendar_view(request):
     except (ValueError, OverflowError):
         return HttpResponseBadRequest("Invalid date or filter.")
     entry_types = list(EntryType.objects.all())
-    sick_types = [entry_type for entry_type in entry_types if is_sick_day_name(entry_type.name)]
-    sick_type = next(
-        (entry_type for entry_type in sick_types if entry_type.name.strip().casefold() == SICK_DAY_LABEL.casefold()),
-        sick_types[0] if sick_types else None,
-    )
-    sick_badge = sick_type.badge_class if sick_type else "sick"
+    builtin_labels = builtin_entry_labels(entry_types)
     dates = list(Calendar().itermonthdates(selected.year, selected.month))
     week_start = today - timedelta(days=today.weekday())
     week_end = week_start + timedelta(days=6)
@@ -184,7 +203,7 @@ def calendar_view(request):
         rows = rows.filter(worker__job__role_id=role)
     days = defaultdict(list)
     for row in rows:
-        row.calendar_badge = sick_badge if row.kind == "sick" else row.badge_class
+        row.calendar_badge = day_badge(row, builtin_labels)
         days[row.date].append(row)
 
     week_absences = {}
@@ -210,7 +229,7 @@ def calendar_view(request):
             kinds.add((row.calendar_badge, row.label, show_pto))
         cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows), "rows": day_rows})
     custom_types = [entry_type for entry_type in entry_types if not is_sick_day_name(entry_type.name)]
-    legend = [(sick_badge if kind == "sick" else kind, label) for kind, label in KINDS]
+    legend = [(label["badge_class"], label["name"]) for label in builtin_labels.values()]
     legend += [(entry_type.badge_class, entry_type.name) for entry_type in custom_types]
     entry_shortcuts = []
     query = {"datum": selected.isoformat()}
@@ -232,6 +251,7 @@ def calendar_view(request):
         "roles": JobRole.objects.all(), "role": role, "rows": days[selected],
         "week_start": week_start, "week_end": week_end, "today_absences": week_absences.pop(today, []),
         "upcoming_absences": week_absences.items(), "week_holidays": week_holidays,
+        "holiday_badge": builtin_labels["holiday"]["badge_class"],
         "legend": legend, "entry_shortcuts": entry_shortcuts, "quick_entry_options": quick_entry_options})
 
 
@@ -255,39 +275,64 @@ def ask(request):
 
 @admin
 @require_POST
-def type_color(request, pk):
+def type_color(request, pk=None, kind=None):
     color = request.POST.get("color")
     if color not in dict(JobRole.COLORS):
         return HttpResponseBadRequest("Choose one of the available colors.")
-    entry_type = get_object_or_404(EntryType, pk=pk)
-    entry_type.color = color
-    entry_type.save(update_fields=["color"])
-    messages.success(request, f"Color saved for {entry_type.name}.")
-    kind = "sick" if is_sick_day_name(entry_type.name) else f"custom-{pk}"
-    return redirect(reverse("entry", query={"datum": request.POST.get("datum", ""), "vrsta": kind}))
+    if pk is None:
+        label = dict(KINDS).get(kind)
+        if label is None:
+            return HttpResponseBadRequest("Choose a valid entry type.")
+        EntryKindColor.objects.update_or_create(kind=kind, defaults={"color": color})
+    else:
+        entry_type = get_object_or_404(EntryType, pk=pk)
+        sick = is_sick_day_name(entry_type.name)
+        with transaction.atomic():
+            entry_type.color = color
+            entry_type.save(update_fields=["color"])
+            if sick:
+                EntryKindColor.objects.update_or_create(kind="sick", defaults={"color": color})
+        label = SICK_DAY_LABEL if sick else entry_type.name
+    messages.success(request, f"Color saved for {label}.")
+    return redirect(reverse("admin_settings", query={"panel": "entry-colors"}, fragment="calendar-labels"))
+
+
+def create_entry_type(request):
+    label = request.POST.get("name", "").strip()
+    color = request.POST.get("color", "purple")
+    if color not in dict(JobRole.COLORS):
+        messages.error(request, "Choose a color from the list.")
+    elif not label or len(label) > 60:
+        messages.error(request, "Enter a type name of up to 60 characters.")
+    elif is_sick_day_name(label) or label.casefold() in {text.casefold() for _, text in KINDS} | {"day off", "vacation"}:
+        messages.error(request, "An entry type with this name already exists.")
+    else:
+        try:
+            with transaction.atomic():
+                return EntryType.objects.create(name=label, color=color)
+        except IntegrityError:
+            messages.error(request, "An entry type with this name already exists.")
+    return None
+
+
+@admin
+@require_POST
+def add_entry_type(request):
+    created = create_entry_type(request)
+    if created:
+        messages.success(request, f"Entry type {created.name} added.")
+    return redirect(reverse("admin_settings", query={"panel": "entry-add"}, fragment="calendar-labels"))
 
 
 @admin
 def entry(request):
     if request.method == "POST" and request.POST.get("action") == "add_type":
-        label = request.POST.get("name", "").strip()
-        color = request.POST.get("color", "purple")
-        if color not in dict(JobRole.COLORS):
-            messages.error(request, "Choose a color from the list.")
-        elif not label or len(label) > 60:
-            messages.error(request, "Enter a type name of up to 60 characters.")
-        elif is_sick_day_name(label) or label.casefold() in {text.casefold() for _, text in KINDS} | {"day off", "vacation"}:
-            messages.error(request, "An entry type with this name already exists.")
-        else:
-            try:
-                with transaction.atomic():
-                    entry_type = EntryType.objects.create(name=label, color=color)
-            except IntegrityError:
-                messages.error(request, "An entry type with this name already exists.")
-            else:
-                messages.success(request, "The new type is selected for this entry.")
-                return redirect(reverse("entry", query={"datum": request.GET.get("datum", ""), "vrsta": f"custom-{entry_type.pk}"}))
-        return redirect(reverse("entry", query={"datum": request.GET.get("datum", "")}))
+        created = create_entry_type(request)
+        query = {"datum": request.GET.get("datum", "")}
+        if created:
+            messages.success(request, "The new type is selected for this entry.")
+            query["vrsta"] = f"custom-{created.pk}"
+        return redirect(reverse("entry", query=query))
     initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
     if "osoba" in request.GET:
         initial.update(scope="selected", workers=[request.GET["osoba"]])
@@ -313,8 +358,7 @@ def entry(request):
             if data["kind"] == "holiday" and request.GET.get("from") == "holidays":
                 return redirect(reverse("holidays", query={"year": data["start"].year}))
             return redirect("/?dan="+data["start"].isoformat())
-    return render(request, "form.html", {"form": form, "colors": JobRole.COLORS, "entry_types": EntryType.objects.all(),
-                                         "title": "New calendar entry", "button": "Save entry"})
+    return render(request, "form.html", {"form": form, "title": "New calendar entry", "button": "Save entry"})
 
 
 @login_required
@@ -456,7 +500,7 @@ def team(request):
     if settings.SLACK_BOT_TOKEN and settings.SLACK_REMINDER_KEY:
         slack_test_members = set(active_slack_subscriptions().values_list("user_id", flat=True))
         slack_main_test_available = bool(main_admin_reminder_target())
-    return render(request, "team.html", {"form": form, "roles": JobRole.objects.all(), "colors": JobRole.COLORS,
+    return render(request, "team.html", {"form": form, "roles": JobRole.objects.all(),
         "registrations": PendingRegistration.objects.select_related("user__job__role").order_by("pk"),
         "slack_test_members": slack_test_members, "slack_main_test_available": slack_main_test_available,
         "members": User.objects.filter(pending_registration__isnull=True).select_related("job__role").prefetch_related("approval_roles").order_by("-is_active","first_name","username")})
@@ -532,7 +576,7 @@ def role_color(request, pk):
     role.color = color
     role.save(update_fields=["color"])
     messages.success(request, f"Color saved for {role.name}.")
-    return redirect("team")
+    return redirect(reverse("admin_settings", query={"panel": "role-colors"}, fragment="job-roles"))
 
 
 @admin
@@ -550,7 +594,7 @@ def add_role(request):
             messages.error(request, "A role with this name already exists.")
         else:
             messages.success(request, "Job role added.")
-    return redirect("team")
+    return redirect(reverse("admin_settings", query={"panel": "role-add"}, fragment="job-roles"))
 
 
 @admin

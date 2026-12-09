@@ -30,7 +30,7 @@
       <ul class="week-list">
         {% for day, title, count in week_holidays %}
         <li class="week-holiday">
-          <a data-calendar-select="{{ day|date:'Y-m-d' }}" href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}"><span class="tag holiday">{{ title }}</span></a>
+          <a data-calendar-select="{{ day|date:'Y-m-d' }}" href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}"><span class="tag {{ holiday_badge }}">{{ title }}</span></a>
           <span class="helptext">{{ day|date:"D" }} {{ day|date:date_format }} · {{ count }} member{{ count|pluralize }}</span>
         </li>
         {% endfor %}

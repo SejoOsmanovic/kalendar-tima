@@ -132,3 +132,8 @@
 .team-add-member > summary { list-style: none; }
 .team-add-member > summary::-webkit-details-marker { display: none; }
 .team-add-member-form { margin-top: 10px; }
+
+.admin-settings-layout { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.settings-control { border-top: 1px solid #dce4e0; margin-top: 12px; padding-top: 12px; }
+.settings-control summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
+.settings-shortcut { margin-top: 12px; }

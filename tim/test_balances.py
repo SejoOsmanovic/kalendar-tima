@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from .balances import balances
 from .forms import Ask
-from .models import AnnualAllowance, Day, EntryType, JobRole, LeaveRequest, MemberRole
+from .models import AnnualAllowance, Day, EntryKindColor, EntryType, JobRole, LeaveRequest, MemberRole
 
 
 class AnnualBalanceTests(TestCase):
@@ -126,6 +126,69 @@ class CalendarEntryTests(TestCase):
     def setUp(self):
         self.admin = User.objects.create_user("owner", is_staff=True)
         self.worker = User.objects.create_user("member")
+
+    def test_color_editor_lists_builtin_and_custom_labels_for_full_admins(self):
+        EntryType.objects.create(name="Sick days", color="pink")
+        custom = EntryType.objects.create(name="Training", color="teal")
+        self.client.force_login(self.admin)
+        settings_url = reverse("admin_settings")
+        page = self.client.get(settings_url)
+        self.assertEqual([item["name"] for item in page.context["color_labels"]],
+                         ["Days off", "Sick Day", "Holiday", "Company closure", "Training"])
+        self.assertContains(page, 'aria-label="Color for Sick Day"')
+        self.assertContains(page, 'class="tag custom role-pink">Sick Day</strong>')
+        entry = self.client.get(reverse("entry"))
+        self.assertContains(entry, f'{settings_url}#calendar-labels')
+        self.assertNotContains(entry, 'aria-label="Color for Sick Day"')
+        team = self.client.get(reverse("team"))
+        self.assertContains(team, f'{settings_url}#job-roles')
+        self.assertNotContains(team, "Change a job role’s color")
+        holiday_color = reverse("builtin_type_color", args=["holiday"])
+        self.assertEqual(self.client.post(holiday_color, {"color": "unknown"}).status_code, 400)
+
+        JobRole.objects.get(name="Video Editor").approvers.add(self.worker)
+        self.client.force_login(self.worker)
+        self.assertEqual(self.client.get(settings_url).status_code, 403)
+        self.assertNotContains(self.client.get(reverse("calendar")), f'href="{settings_url}"')
+        self.assertEqual(self.client.post(holiday_color, {"color": "blue"}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("type_color", args=[custom.pk]), {"color": "blue"}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("add_entry_type"), {"name": "Training", "color": "blue"}).status_code, 403)
+        self.assertFalse(EntryKindColor.objects.exists())
+
+    def test_admin_can_add_a_job_role_and_an_entry_type_from_settings(self):
+        self.client.force_login(self.admin)
+        role = self.client.post(reverse("add_role"), {"name": "Designer", "color": "purple"}, follow=True)
+        self.assertContains(role, 'class="tag role-purple">Designer</span>')
+        self.assertContains(role, '<h1>Admin settings</h1>')
+        entry_type = self.client.post(reverse("add_entry_type"), {"name": "Training", "color": "teal"}, follow=True)
+        self.assertContains(entry_type, 'class="tag custom role-teal">Training</span>')
+        entry = self.client.get(reverse("entry"))
+        self.assertIn((f"custom-{EntryType.objects.get(name='Training').pk}", "Training"), entry.context["form"].fields["kind"].choices)
+
+    @patch("tim.views.timezone.localdate", return_value=date(2026, 12, 9))
+    def test_builtin_colors_apply_to_existing_entries_legend_and_balance(self, today):
+        self.client.force_login(self.admin)
+        for day, kind in enumerate(["vacation", "sick", "holiday", "closed"], start=9):
+            Day.objects.create(worker=self.worker, date=date(2026, 12, day), kind=kind,
+                               holiday_name="Company break" if kind == "holiday" else "")
+
+        picks = {"free": "green", "sick": "blue", "holiday": "teal", "closed": "purple"}
+        for kind, color in picks.items():
+            response = self.client.post(reverse("builtin_type_color", args=[kind]), {"color": color}, follow=True)
+            self.assertContains(response, 'id="entry-type-colors" class="settings-control" open')
+
+        calendar = self.client.get(reverse("calendar", query={"dan": "2026-12-10"}))
+        self.assertEqual([badge for badge, _ in calendar.context["legend"]],
+                         [f"custom role-{color}" for color in picks.values()])
+        self.assertContains(calendar, 'class="tag custom role-teal">Company break</span>')
+        cells = {cell["date"].day: cell for cell in calendar.context["cells"] if cell["date"].month == 12}
+        for day, color in enumerate(picks.values(), start=9):
+            self.assertEqual(cells[day]["kinds"][0][0], f"custom role-{color}")
+
+        balance = self.client.get(reverse("member_balance", args=[self.worker.pk], query={"year": 2026}))
+        self.assertContains(balance, 'class="tag custom role-green">Days off</span>')
+        self.assertContains(balance, 'class="tag custom role-blue">Sick Day</span>')
+        self.assertContains(balance, 'class="tag custom role-teal">Holiday (Company break)</span>')
 
     def test_preloaded_day_details_respect_role_filters_and_pay_visibility(self):
         editor = JobRole.objects.get(name="Video Editor")

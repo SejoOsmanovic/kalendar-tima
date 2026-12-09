@@ -96,6 +96,11 @@ class EntryType(models.Model):
         constraints = [models.UniqueConstraint(models.functions.Lower("name"), name="unique_entry_type_name")]
 
 
+class EntryKindColor(models.Model):
+    kind = models.CharField(max_length=12, primary_key=True, choices=KINDS)
+    color = models.CharField(max_length=10, choices=JobRole.COLORS)
+
+
 class Day(models.Model):
     is_paid = models.BooleanField(null=True)
     worker = models.ForeignKey(User, on_delete=models.PROTECT)

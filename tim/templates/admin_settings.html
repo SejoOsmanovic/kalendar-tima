@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Admin settings</h1>
+<div class="layout admin-settings-layout">
+  <section id="job-roles" class="panel pad">
+    <h2>Job roles</h2>
+    <div class="actions">
+      {% for role in roles %}{% include "role_badge.html" with role=role %}{% endfor %}
+    </div>
+    <details class="settings-control"{% if request.GET.panel == 'role-add' %} open{% endif %}>
+      <summary>Add a job role</summary>
+      <form method="post" action="{% url 'add_role' %}">
+        {% csrf_token %}
+        <label>Role name<input name="name" maxlength="60" required></label>
+        {% include "color_picker.html" with selected="purple" %}
+        <button>Add role</button>
+      </form>
+    </details>
+    <details class="settings-control"{% if request.GET.panel == 'role-colors' %} open{% endif %}>
+      <summary>Change a job role’s color</summary>
+      {% for role in roles %}
+      <form class="type-colors" method="post" action="{% url 'role_color' role.pk %}" aria-label="Color for job role {{ role.name }}">
+        {% csrf_token %}
+        {% include "role_badge.html" with role=role %}
+        {% include "color_picker.html" with selected=role.color %}
+        <button class="light" aria-label="Save color for job role {{ role.name }}">Save color</button>
+      </form>
+      {% endfor %}
+    </details>
+  </section>
+
+  <section id="calendar-labels" class="panel pad">
+    <h2>Calendar labels</h2>
+    <div class="actions">
+      {% for item in color_labels %}<span class="tag {{ item.badge_class }}">{{ item.name }}</span>{% endfor %}
+    </div>
+    <details class="settings-control"{% if request.GET.panel == 'entry-add' %} open{% endif %}>
+      <summary>Add an entry type</summary>
+      <form method="post" action="{% url 'add_entry_type' %}">
+        {% csrf_token %}
+        <label>Type name<input name="name" maxlength="60" required></label>
+        {% include "color_picker.html" with selected="purple" %}
+        <button>Add type</button>
+      </form>
+    </details>
+    <details id="entry-type-colors" class="settings-control"{% if request.GET.panel == 'entry-colors' %} open{% endif %}>
+      <summary>Change an entry type’s color</summary>
+      {% for item in color_labels %}
+      <form class="type-colors" method="post" action="{{ item.url }}" aria-label="Color for {{ item.name }}">
+        {% csrf_token %}
+        <strong class="tag {{ item.badge_class }}">{{ item.name }}</strong>
+        {% include "color_picker.html" with selected=item.color %}
+        <button class="light" aria-label="Save color for {{ item.name }}">Save color</button>
+      </form>
+      {% endfor %}
+    </details>
+  </section>
+</div>
+{% endblock %}
