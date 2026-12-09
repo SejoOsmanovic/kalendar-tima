@@ -18,6 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from .entry_colors import entry_kind_names, leave_label
 from .models import Day, LeaveRequest, SlackReminderDelivery, SlackRequestNotice, SlackSubscription
 
 logger = logging.getLogger(__name__)
@@ -95,8 +96,9 @@ def next_workday(day):
 
 
 def format_reminder(target, names):
+    label = escape(" ".join(entry_kind_names()["free"].split()), quote=False)
     return "\n".join([
-        f"Days off on {format_date(target, 'l, F j, Y')}",
+        f"{label} on {format_date(target, 'l, F j, Y')}",
         *(f"• {escape(' '.join(name.split()), quote=False)}" for name in names),
     ])
 
@@ -168,6 +170,7 @@ def queue_request_notices(item, site_url):
 
 
 def request_notice_message(item, site_url):
+    label = escape(" ".join(leave_label(item).split()), quote=False)
     start = format_date(item.start, "M j, Y")
     period = start if item.start == item.end else f"{start} – {format_date(item.end, 'M j, Y')}"
     if item.status == "pending":
@@ -179,11 +182,11 @@ def request_notice_message(item, site_url):
     else:
         decision = "approved" if item.status == "approved" else "declined"
         if item.slack_test_started_by_id:
-            return f"TEST · Your sample time-off request was {decision}\n{item.get_kind_display()} · {period}"
+            return f"TEST · Your sample time-off request was {decision}\n{label} · {period}"
         title = f"Your time-off request was {decision}"
         route, link_label = "mine", "View your request"
     link = urljoin(site_url, reverse(route) + f"#request-{item.pk}")
-    return f"{title}\n{item.get_kind_display()} · {period}\n\n{link_label} {link}"
+    return f"{title}\n{label} · {period}\n\n{link_label} {link}"
 
 
 def deliver_request_notices(site_url, *, request_id=None):

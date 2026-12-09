@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import User
 from django.db.models import Q
+from .entry_colors import entry_kind_names
 from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_day_name
 
 
@@ -17,6 +18,17 @@ def date_input_formats(style):
 
 class DateSettings(forms.Form):
     style = forms.ChoiceField(label="Date format", choices=DatePreference.FORMATS)
+
+
+class AppearanceSettings(forms.Form):
+    name = forms.CharField(max_length=60, required=False)
+    color = forms.ChoiceField(choices=JobRole.COLORS)
+
+    def clean_name(self):
+        name = self.cleaned_data["name"]
+        if "name" in self.data and not name:
+            raise forms.ValidationError("Enter a name.")
+        return name or None
 
 
 class AllowanceSettings(forms.Form):
@@ -38,6 +50,9 @@ class Period(forms.Form):
 
     def __init__(self, *args, date_style="us", **kwargs):
         super().__init__(*args, **kwargs)
+        names = entry_kind_names()
+        kind_field = self.fields["kind"]
+        kind_field.choices = [(kind, names[kind]) for kind, _ in kind_field.choices]
         month_first = date_style == "us"
         formats = date_input_formats(date_style)
         for key in ("start", "end"):
@@ -81,7 +96,7 @@ class Entry(Period):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["kind"].choices = KINDS + [(f"custom-{pk}", name) for pk, name in EntryType.objects.values_list("pk", "name")
+        self.fields["kind"].choices += [(f"custom-{pk}", name) for pk, name in EntryType.objects.values_list("pk", "name")
             if not is_sick_day_name(name)]
 
     def clean(self):

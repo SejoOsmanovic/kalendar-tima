@@ -98,7 +98,8 @@ class EntryType(models.Model):
 
 class EntryKindColor(models.Model):
     kind = models.CharField(max_length=12, primary_key=True, choices=KINDS)
-    color = models.CharField(max_length=10, choices=JobRole.COLORS)
+    color = models.CharField(max_length=10, choices=JobRole.COLORS, blank=True, default="")
+    label = models.CharField(max_length=60, blank=True, default="")
 
 
 class Day(models.Model):

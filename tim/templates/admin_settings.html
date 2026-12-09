@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Admin settings</h1>
+<h1>Settings</h1>
 <div class="layout admin-settings-layout">
   <section id="job-roles" class="panel pad">
     <h2>Job roles</h2>
@@ -17,13 +17,14 @@
       </form>
     </details>
     <details class="settings-control"{% if request.GET.panel == 'role-colors' %} open{% endif %}>
-      <summary>Change a job role’s color</summary>
+      <summary>Edit job roles</summary>
       {% for role in roles %}
-      <form class="type-colors" method="post" action="{% url 'role_color' role.pk %}" aria-label="Color for job role {{ role.name }}">
+      <form class="type-colors" method="post" action="{% url 'role_color' role.pk %}" aria-label="Edit job role {{ role.name }}">
         {% csrf_token %}
         {% include "role_badge.html" with role=role %}
+        <label>Role name<input name="name" value="{{ role.name }}" maxlength="60" required></label>
         {% include "color_picker.html" with selected=role.color %}
-        <button class="light" aria-label="Save color for job role {{ role.name }}">Save color</button>
+        <button class="light" aria-label="Save changes to job role {{ role.name }}">Save changes</button>
       </form>
       {% endfor %}
     </details>
@@ -44,13 +45,14 @@
       </form>
     </details>
     <details id="entry-type-colors" class="settings-control"{% if request.GET.panel == 'entry-colors' %} open{% endif %}>
-      <summary>Change an entry type’s color</summary>
+      <summary>Edit calendar labels</summary>
       {% for item in color_labels %}
-      <form class="type-colors" method="post" action="{{ item.url }}" aria-label="Color for {{ item.name }}">
+      <form class="type-colors" method="post" action="{{ item.url }}" aria-label="Edit label {{ item.name }}">
         {% csrf_token %}
         <strong class="tag {{ item.badge_class }}">{{ item.name }}</strong>
+        <label>Label name<input name="name" value="{{ item.name }}" maxlength="60" required></label>
         {% include "color_picker.html" with selected=item.color %}
-        <button class="light" aria-label="Save color for {{ item.name }}">Save color</button>
+        <button class="light" aria-label="Save changes to label {{ item.name }}">Save changes</button>
       </form>
       {% endfor %}
     </details>

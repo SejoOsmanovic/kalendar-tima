@@ -137,3 +137,14 @@
 .settings-control { border-top: 1px solid #dce4e0; margin-top: 12px; padding-top: 12px; }
 .settings-control summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
 .settings-shortcut { margin-top: 12px; }
+
+.account-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.settings-link {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  font: 22px/1 "Segoe UI Symbol", system-ui, sans-serif;
+}
+.settings-link:hover { background: #edf5f0; }

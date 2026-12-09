@@ -2,7 +2,7 @@
   {% for row in entries %}
   <li class="week-absence">
     <strong>{{ row.worker.get_full_name|default:row.worker.username }}</strong>
-    <span class="tag {{ row.calendar_badge }}">{{ row.label }}</span>
+    <span class="tag {{ row.calendar_badge }}">{{ row.display_label }}</span>
   </li>
   {% endfor %}
 </ul>
