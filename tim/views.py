@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -44,13 +44,23 @@ def member_requests(user):
 
 
 def labeled_requests(queryset, names=None):
-    items = list(queryset.annotate(has_individual_pay=Exists(
-        Day.objects.filter(source_id=OuterRef("pk"), is_paid__isnull=False),
-    )))
+    items = list(queryset.annotate(
+        has_individual_pay=Exists(Day.objects.filter(source_id=OuterRef("pk"), is_paid__isnull=False)),
+        scheduled_day_count=Count("day"),
+    ))
     if items:
         names = names if names is not None else entry_kind_names()
         for item in items:
             item.display_label = leave_label(item, names)
+        adjusted = [item for item in items if item.status == "approved" and not item.slack_test_started_by_id
+                    and item.scheduled_day_count < (item.end - item.start).days + 1]
+        if adjusted:
+            scheduled = defaultdict(set)
+            for request_id, day in Day.objects.filter(source__in=adjusted).values_list("source_id", "date"):
+                scheduled[request_id].add(day)
+            for item in adjusted:
+                requested = (item.start + timedelta(days=offset) for offset in range((item.end - item.start).days + 1))
+                item.removed_dates = [day for day in requested if day not in scheduled[item.pk]]
     return items
 
 
@@ -468,11 +478,25 @@ def entry(request):
     })
 
 
+def sync_request_days(item, *, removed=False):
+    statuses = set(item.day_set.values_list("is_paid", flat=True).distinct())
+    item.is_paid = next(iter(statuses)) if len(statuses) == 1 else None
+    fields = ["is_paid"]
+    if removed:
+        # Stale actions and queued notices refer to the old schedule.
+        item.revision += 1
+        fields.append("revision")
+        if not statuses:
+            item.status = "cancelled"
+            fields.append("status")
+    item.save(update_fields=fields)
+
+
 @admin
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
 def edit_entry(request, pk):
-    entries = Day.objects.exclude(kind="holiday", source__isnull=True).select_related("worker", "entry_type")
+    entries = Day.objects.exclude(kind="holiday", source__isnull=True).select_related("worker", "entry_type", "source")
     day = get_object_or_404(entries, pk=pk)
     source = None
     if request.method == "POST":
@@ -483,13 +507,27 @@ def edit_entry(request, pk):
 
     filters = {key: request.GET[key] for key in ("osoba", "rola") if key in request.GET}
     calendar_url = reverse("calendar", query={**filters, "dan": day.date.isoformat()})
-    version = salted_hmac("tracker-entry-edit", repr((day.pk, day.date, day.kind, day.is_paid, day.source_id)),
-                          algorithm="sha256").hexdigest()
+    snapshot = (day.pk, day.date, day.kind, day.is_paid, day.source_id)
+    if day.source_id:
+        snapshot += (day.source.revision,)
+    version = salted_hmac("tracker-entry-edit", repr(snapshot), algorithm="sha256").hexdigest()
     if request.method == "POST" and request.POST.get("version") != version:
         messages.error(request, "This entry changed. Open it again to see the latest details.")
         return redirect(calendar_url)
 
     label = day_label(day, entry_kind_names())
+    if request.method == "POST":
+        action = request.POST.get("action", "save")
+        if action == "delete":
+            before = calendar_values(day.date, day.date, [(day.worker, day.is_paid)])
+            day.delete()
+            if source:
+                sync_request_days(source, removed=True)
+            record_change(request.user, "Calendar entry deleted", label, before=before)
+            messages.success(request, "Day deleted.")
+            return redirect(calendar_url)
+        if action != "save":
+            return HttpResponseBadRequest("Choose whether to save or delete the day.")
     form = CalendarEntryEdit(
         request.POST if request.method == "POST" else None,
         initial={"date": day.date, "is_paid": {None: "", True: "true", False: "false"}[day.is_paid]},
@@ -501,9 +539,7 @@ def edit_entry(request, pk):
             with transaction.atomic():
                 entries.filter(pk=pk).update(date=new_date, is_paid=paid)
                 if source:
-                    statuses = set(Day.objects.filter(source=source).values_list("is_paid", flat=True).distinct())
-                    source.is_paid = statuses.pop() if len(statuses) == 1 else None
-                    source.save(update_fields=["is_paid"])
+                    sync_request_days(source)
                 record_change(request.user, "Calendar entry edited", label,
                               before=calendar_values(day.date, day.date, [(day.worker, day.is_paid)]),
                               after=calendar_values(new_date, new_date, [(day.worker, paid)]))
@@ -515,6 +551,7 @@ def edit_entry(request, pk):
 
     return render(request, "entry_edit.html", {
         "day": day, "label": label, "form": form, "calendar_url": calendar_url, "version": version,
+        "last_scheduled_day": day.source_id and not day.source.day_set.exclude(pk=pk).exists(),
     })
 
 

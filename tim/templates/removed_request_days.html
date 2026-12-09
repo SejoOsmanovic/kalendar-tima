@@ -1,0 +1,3 @@
+{% if item.removed_dates %}
+<p>Removed from calendar · {% for day in item.removed_dates %}{{ day|date:date_format }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+{% endif %}

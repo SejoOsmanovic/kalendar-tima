@@ -54,7 +54,7 @@ class LeaveRequest(models.Model):
     end = models.DateField()
     kind = models.CharField(max_length=12, choices=LEAVE + [("vacation", "Days off")])
     note = models.TextField(blank=True)
-    status = models.CharField(max_length=12, choices=STATES, default="pending")
+    status = models.CharField(max_length=12, choices=[*STATES, ("cancelled", "Cancelled")], default="pending")
     comment = models.TextField(blank=True)
     reviewer = models.ForeignKey(User, null=True, related_name="decisions", on_delete=models.PROTECT)
     decided = models.DateTimeField(null=True)

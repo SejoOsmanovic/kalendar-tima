@@ -28,13 +28,17 @@ class CalendarEntryEditingTests(TestCase):
         self.assertContains(page, 'aria-label="Edit calendar entry for member">Edit</a>')
         self.assertContains(page, 'aria-label="Edit holiday for owner">Edit</a>')
         self.assertContains(page, f'{reverse("edit_holiday", args=[holiday.pk])}?member=1')
-        self.assertContains(self.client.get(edit_url), "Edit calendar entry")
+        editor = self.client.get(edit_url)
+        self.assertContains(editor, "Edit calendar entry")
+        self.assertContains(editor, "<summary>Delete day</summary>")
 
         for user in (self.worker, self.approver):
             self.client.force_login(user)
             self.assertNotContains(self.client.get(calendar_url), "Edit calendar entry for member")
             self.assertEqual(self.client.get(edit_url).status_code, 403)
             self.assertEqual(self.client.post(edit_url, {"is_paid": "true"}).status_code, 403)
+            self.assertEqual(self.client.post(edit_url, {"action": "delete", "version": editor.context["version"]}).status_code, 403)
+        self.assertTrue(Day.objects.filter(pk=day.pk).exists())
 
     def test_manual_edit_updates_date_and_pay_without_overwriting_a_conflict(self):
         self.client.force_login(self.admin)
@@ -86,3 +90,62 @@ class CalendarEntryEditingTests(TestCase):
         self.client.force_login(self.worker)
         self.assertContains(self.client.get(reverse("mine")), "Unpaid")
         self.assertNotContains(self.client.get(reverse("mine")), "Pay status varies by day")
+
+    def test_delete_manual_day_updates_balance_and_keeps_other_entries(self):
+        self.client.force_login(self.admin)
+        day = Day.objects.create(worker=self.worker, date=date(2026, 12, 11), kind="sick", is_paid=False)
+        other = Day.objects.create(worker=self.admin, date=day.date, kind="sick")
+        url = reverse("edit_entry", args=[day.pk], query={"osoba": self.worker.pk})
+        calendar_url = reverse("calendar", query={"osoba": self.worker.pk, "dan": day.date.isoformat()})
+        version = self.client.get(url).context["version"]
+
+        self.assertRedirects(self.client.post(url, {"action": "delete", "version": "stale"}), calendar_url)
+        self.assertTrue(Day.objects.filter(pk=day.pk).exists())
+        self.assertRedirects(self.client.post(url, {"action": "delete", "version": version}), calendar_url)
+        self.assertEqual(list(Day.objects.values_list("pk", flat=True)), [other.pk])
+        change = AdminChange.objects.get(action="Calendar entry deleted")
+        self.assertEqual(change.before["Date"], "2026-12-11")
+        balance = reverse("member_balance", args=[self.worker.pk], query={"year": 2026})
+        self.assertContains(self.client.get(balance), "<strong>0 days</strong>")
+
+    def test_delete_approved_day_preserves_remaining_days_and_lists_the_removed_date(self):
+        self.client.force_login(self.admin)
+        start, removed, end = (date(2026, 12, day) for day in (9, 10, 11))
+        item = LeaveRequest.objects.create(worker=self.worker, kind="free", status="approved", start=start, end=end)
+        first, middle, last = [Day.objects.create(worker=self.worker, kind="free", source=item, date=day, is_paid=paid)
+                               for day, paid in ((start, True), (removed, False), (end, True))]
+        first_url = reverse("edit_entry", args=[first.pk])
+        old_version = self.client.get(first_url).context["version"]
+        url = reverse("edit_entry", args=[middle.pk])
+        version = self.client.get(url).context["version"]
+        self.client.post(url, {"action": "delete", "version": version})
+
+        item.refresh_from_db()
+        self.assertEqual((item.status, item.start, item.end, item.is_paid, item.revision),
+                         ("approved", start, end, True, 1))
+        self.assertEqual(list(item.day_set.order_by("date")), [first, last])
+        self.assertContains(self.client.post(first_url, {"action": "delete", "version": old_version}, follow=True),
+                            "This entry changed.")
+        self.assertTrue(Day.objects.filter(pk=first.pk).exists())
+        self.client.force_login(self.worker)
+        self.assertContains(self.client.get(reverse("mine")), "Removed from calendar · 12/10/2026")
+
+    def test_delete_last_scheduled_day_cancels_request_and_keeps_its_history(self):
+        self.client.force_login(self.admin)
+        date_off = date(2026, 12, 11)
+        item = LeaveRequest.objects.create(worker=self.worker, kind="free", status="approved", start=date_off,
+                                           end=date_off, is_paid=True, reviewer=self.admin)
+        day = Day.objects.create(worker=self.worker, date=date_off, kind="free", source=item, is_paid=True)
+        url = reverse("edit_entry", args=[day.pk])
+        page = self.client.get(url)
+        self.assertContains(page, "This will cancel the request because this is its last scheduled day.")
+        self.client.post(url, {"action": "delete", "version": page.context["version"]})
+
+        item.refresh_from_db()
+        self.assertEqual((item.status, item.is_paid, item.revision), ("cancelled", None, 1))
+        self.assertEqual(item.reviewer_id, self.admin.pk)
+        self.assertFalse(item.day_set.exists())
+        self.client.force_login(self.worker)
+        page = self.client.get(reverse("mine"))
+        self.assertContains(page, "<small>Cancelled</small>")
+        self.assertNotContains(page, "Your request has been approved")

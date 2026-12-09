@@ -21,6 +21,7 @@
 <section class="notice{% if decision.status == 'rejected' %} rejected{% endif %}" aria-label="Request update">
 <strong>Your request has been {% if decision.status == "approved" %}approved{% else %}declined{% endif %}.</strong>
 <p>{{ decision.display_label }} · {{ decision.start|date:date_format }}{% if decision.end != decision.start %} – {{ decision.end|date:date_format }}{% endif %}</p>
+{% include "removed_request_days.html" with item=decision %}
 {% if decision.comment %}<p>Administrator comment · {{ decision.comment }}</p>{% endif %}
 <form method="post" action="{% url 'acknowledge' decision.pk %}">{% csrf_token %}<button class="light">Mark as read</button></form>
 </section>{% endfor %}

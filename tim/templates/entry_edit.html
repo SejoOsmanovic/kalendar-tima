@@ -9,8 +9,18 @@
   {% if day.source_id %}<p>Pay status applies to this day of the approved request.</p>{% endif %}
   {{ form.as_p }}
   <div class="actions">
-    <button>Save changes</button>
+    <button name="action" value="save">Save changes</button>
     <a href="{{ calendar_url }}">Cancel</a>
   </div>
 </form>
+<details class="panel pad narrow">
+  <summary>Delete day</summary>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="version" value="{{ version }}">
+    <p>Remove {{ label }} on {{ day.date|date:date_format }} for {{ day.worker.get_full_name|default:day.worker.username }}?</p>
+    {% if last_scheduled_day %}<p>This will cancel the request because this is its last scheduled day.</p>{% endif %}
+    <button name="action" value="delete">Confirm deletion</button>
+  </form>
+</details>
 {% endblock %}
