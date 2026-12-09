@@ -22,7 +22,7 @@ from .forms import AppearanceSettings, Ask, CalendarEntryEdit, Entry, Member, Re
 from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
 from .models import AdminChange, AnnualAllowance, EntryKindColor, SlackRequestNotice, is_sick_day_name
 from .forms import AllowanceSettings
-from .balances import balances
+from .balances import balances, covers_pto, personal_pto_remaining
 from .change_history import approved_leave_values, calendar_values, display_fields, record_change
 from .entry_colors import builtin_entry_labels, day_badge, day_label, entry_kind_names, entry_name_taken, leave_label, lock_entry_labels
 from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, next_workday, queue_request_notices, send_test_reminder
@@ -253,11 +253,12 @@ def leave_balance(request, pk=None):
     for day in history:
         day.calendar_badge = day_badge(day, builtin_labels)
         day.display_label = day_label(day, names)
-    used_days = sum(row["used"] for row in balance_rows)
-    reserved_days = sum(row["reserved"] for row in balance_rows)
+    today = timezone.localdate()
+    workdays = [day.date for day in history if day.date.weekday() < 5]
+    used_days = sum(day <= today for day in workdays)
     return render(request, "balance.html", {"member": member, "year": year, "form": submitted,
         "balance_rows": balance_rows, "history": history, "used_days": used_days,
-        "reserved_days": reserved_days, "total_days": used_days + reserved_days})
+        "reserved_days": len(workdays) - used_days, "total_days": len(workdays)})
 
 
 @login_required
@@ -355,14 +356,20 @@ def ask(request):
     if request.method == "POST":
         lock_entry_labels()
     initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
-    form = Ask(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial=initial)
+    style = date_style(request.user)
+    form = Ask(request.POST if request.method == "POST" else None, date_style=style, initial=initial)
     if request.method == "POST" and form.is_valid():
         item = LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
         queue_request_notices(item, request.build_absolute_uri("/"))
         messages.success(request, "Your request has been submitted.")
         return redirect("mine")
+    year = timezone.localdate().year
+    remaining = personal_pto_remaining(request.user)
+    if not form.is_bound:
+        form.set_pto_default(remaining, year)
     return render(request, "form.html", {
         "form": form, "title": "Request time off", "button": "Submit request",
+        "pto_balances": {"year": year, "remaining": remaining, "dateStyle": style},
         "empty_message": "" if form.fields["kind"].choices else "No leave types are available to request.",
     })
 
@@ -618,6 +625,9 @@ def queue(request):
             item.test_submission = notices.get("pending")
             item.test_decision = notices.get(item.status)
         elif item.status == "pending":
+            item.approve_as_pto = item.requested_pto and covers_pto(
+                personal_pto_remaining(item.worker), item.kind, item.start, item.end,
+            )
             item.overlap = list(Day.objects.filter(date__range=(item.start, item.end)).exclude(worker=item.worker)
                                 .select_related("worker", "entry_type").order_by("date", "worker__first_name"))
             for row in item.overlap:

@@ -180,7 +180,7 @@ def edit_holiday(request, pk):
                 with transaction.atomic():
                     saved_entries.exclude(worker_id__in=selected_ids).delete()
                     saved_entries.filter(worker_id__in=selected_ids).update(**changes)
-                    insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=changes.get("is_paid"))
+                    insert_days(added_workers, start, start, "holiday", holiday_name=holiday_name, is_paid=changes.get("is_paid", True))
                     updated = list(manual_holidays().filter(worker_id__in=selected_ids, date=start).select_related("worker"))
                     record_change(request.user, "Holiday edited", holiday.holiday_name or "Holiday",
                                   before=holiday_values(entries), after=holiday_values(updated))

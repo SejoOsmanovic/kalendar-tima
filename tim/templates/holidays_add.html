@@ -4,6 +4,7 @@
 <p>Choose who will receive every date in the list.</p>
 <form method="post" class="panel pad narrow">
   {% csrf_token %}
+  <input type="hidden" name="is_paid" value="false">
   {{ form.non_field_errors }}
   {% for field in form %}
     {% if field.name == "workers" %}

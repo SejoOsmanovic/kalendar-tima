@@ -23,12 +23,14 @@ class HolidayManagementTests(TestCase):
         page = self.client.get(self.list_url)
         self.assertContains(page, "Add Holiday")
         entry_url = page.context["add_url"]
-        self.assertEqual(self.client.get(entry_url).context["form"]["kind"].value(), "holiday")
+        form = self.client.get(entry_url).context["form"]
+        self.assertEqual(form["kind"].value(), "holiday")
+        self.assertTrue(form["is_paid"].value())
         self.assertRedirects(self.client.post(entry_url, {
             "kind": "holiday", "start": "04/12/2027", "scope": "all", "holiday_name": "Spring holiday",
         }), self.list_url)
 
-        self.assertEqual(Day.objects.filter(date=self.holiday_date, kind="holiday", source__isnull=True).count(), 3)
+        self.assertEqual(Day.objects.filter(date=self.holiday_date, kind="holiday", source__isnull=True, is_paid=True).count(), 3)
         self.assertFalse(LeaveRequest.objects.exists())
         page = self.client.get(self.list_url)
         self.assertContains(page, "3 team members")
@@ -79,7 +81,7 @@ class HolidayManagementTests(TestCase):
         }), self.list_url)
         moved = Day.objects.filter(date=date(2027, 4, 13), kind="holiday")
         self.assertEqual(dict(moved.values_list("worker_id", "is_paid")), {
-            self.first.pk: True, self.second.pk: False, self.admin.pk: None,
+            self.first.pk: True, self.second.pk: False, self.admin.pk: True,
         })
 
     def test_member_edit_and_delete_leave_other_members_in_place(self):
@@ -127,7 +129,9 @@ class HolidayManagementTests(TestCase):
     def test_bulk_add_assigns_each_date_to_all_approved_active_members(self):
         url = reverse("add_holidays", args=[2027])
         self.assertContains(self.client.get(self.list_url), f'href="{url}"')
-        self.assertEqual(self.client.get(url).context["form"]["year"].value(), 2027)
+        form = self.client.get(url).context["form"]
+        self.assertEqual(form["year"].value(), 2027)
+        self.assertTrue(form["is_paid"].value())
         User.objects.create_user("archived", is_active=False)
         PendingRegistration.objects.create(user=User.objects.create_user("awaiting-approval"))
         new_year = date(2027, 1, 1)
@@ -136,7 +140,7 @@ class HolidayManagementTests(TestCase):
         )
         payload = {
             "year": 2027, "holidays": " 01/01/2027, New Year's Day\n\n2027-12-24\tChristmas Eve, company holiday ",
-            "is_paid": "on", "scope": "all",
+            "scope": "all",
         }
         self.assertRedirects(self.client.post(url, payload), self.list_url)
 
@@ -211,6 +215,6 @@ class HolidayManagementTests(TestCase):
         DatePreference.objects.create(user=self.admin, style="eu")
         url = reverse("add_holidays", args=[2027])
         self.assertRedirects(self.client.post(url, {
-            "year": 2027, "holidays": "31.12.2027., Year-end holiday", "scope": "all",
+            "year": 2027, "holidays": "31.12.2027., Year-end holiday", "scope": "all", "is_paid": "false",
         }), self.list_url)
-        self.assertEqual(list(Day.objects.values_list("date", flat=True)), [date(2027, 12, 31)] * 3)
+        self.assertEqual(list(Day.objects.values_list("date", "is_paid")), [(date(2027, 12, 31), False)] * 3)

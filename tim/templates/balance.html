@@ -9,7 +9,7 @@
   <section class="panel pad balance-card{% if b.allowance_input %} editable-balance{% endif %}">
     <h2>{{ b.label }}</h2>
     <p class="balance-total">{% if b.remaining != None %}{{ b.remaining }} <small>remaining</small>{% else %}Not assigned{% endif %}</p>
-    <p>Annual allowance: {% if b.total != None %}{{ b.total }}{% else %}Not set{% endif %}</p>
+    <p>{% if b.field == "holidays" %}Annual allowance{% else %}Annual PTO allowance{% endif %} · {% if b.total != None %}{{ b.total }}{% else %}Not set{% endif %}</p>
     <p>{{ b.used }} used · {{ b.reserved }} reserved</p>
     {% if b.remaining != None and b.remaining < 0 %}<p role="status">Allowance exceeded by approved calendar entries.</p>{% endif %}
     {% if b.allowance_input %}
@@ -29,14 +29,15 @@
   </section>
   {% endfor %}
 </div>
-<p>Only Monday–Friday counts. Used includes today; reserved means approved future dates. Pending requests do not reduce your balance. Holidays have a separate allowance. PTO is a pay label and does not change the day count.</p>
-<p>Allowances are set separately for each calendar year. There is no automatic carry-over. Calendar entries remain visible on weekends but do not use allowance. Balances track usage; they do not block approval when an allowance is exceeded.</p>
+<p>Approved PTO on weekdays uses the Days off or Sick days balance. Holidays have their own allowance. Used includes today. Reserved covers approved future weekdays.</p>
+<p>Allowances are set for each calendar year. Approvals can exceed the allowance. Total counts all weekdays away, including unpaid days.</p>
 <section id="scheduled-days" class="panel pad"><h2>Approved and scheduled days</h2>
 {% with member_name=member.get_full_name|default:member.username %}
 {% for day in history %}
 <div class="record">
   <span>{{ day.date|date:date_format }} · <span class="tag {{ day.calendar_badge }}">{{ day.display_label }}</span></span>
   <div class="actions balance-day-actions">
+    {% if user.is_staff or user.pk == member.pk %}{% include "pay_status.html" with paid=day.is_paid %}{% endif %}
     <span>{% if day.date.weekday < 5 %}1 day{% else %}Weekend · not counted{% endif %}</span>
     {% if user.is_staff %}
     <a class="button light entry-delete-trigger" href="{{ day.delete_url }}#delete-day-dialog"

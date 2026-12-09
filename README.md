@@ -86,7 +86,9 @@ New Google users review or complete the first and last names suggested by Google
 
 Administrators use **Team → Annual leave balance → Edit** on each card to update that allowance for the selected person and year. The first save for a year starts with 5 Days off, 5 Sick days, and 0 Holidays and applies the edited total. Employees use **My balance**. Scoped approvers can view balances of members in their assigned roles.
 
-Days off combines historical Day off and Vacation entries. The calendar shows sick leave under **Sick Day** and uses the configured Sick Day color. Only Monday–Friday calendar entries consume allowance, regardless of PTO. Holidays use their own category. Today and earlier dates are used, and future approved dates are reserved. Pending, declined and withdrawn requests do not consume days. Undoing or deleting an approved request restores its days. Cross-year periods are split by date, and each year has its own allowance. Administrators can approve leave beyond the allowance. Excess usage appears as a negative remaining balance. Allowance edits replace annual totals.
+Members can request **Days off** and **Sick Day**. PTO is selected by default when the corresponding balance covers the requested weekdays. Reviewers can choose the pay status at approval, including when the member has used their allowance. Weekdays marked as PTO use the respective personal allowance, including legacy Vacation entries marked as PTO. Holidays default to PTO when scheduled by an administrator and have their own allowance.
+
+Today and earlier dates are used. Future approved dates are reserved. The schedule total includes unpaid weekdays away. Each calendar year has a separate allowance. Undoing or deleting PTO restores the corresponding balance. Administrators can approve leave beyond the allowance, which shows as a negative remaining balance.
 
 ## Slack days off reminders
 

@@ -47,6 +47,7 @@ class MemberRole(models.Model):
 
 
 class LeaveRequest(models.Model):
+    requested_pto = models.BooleanField(null=True)
     is_paid = models.BooleanField(null=True)
     worker = models.ForeignKey(User, on_delete=models.PROTECT)
     slack_test_started_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")

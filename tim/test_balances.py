@@ -19,7 +19,7 @@ class AnnualBalanceTests(TestCase):
     @patch("tim.balances.timezone.localdate", return_value=date(2026, 11, 24))
     def test_weekdays_legacy_vacation_and_separate_categories(self, today):
         for day, kind in [(20, "free"), (21, "free"), (22, "vacation"), (23, "vacation"), (25, "free"), (26, "sick"), (27, "holiday")]:
-            Day.objects.create(worker=self.worker, date=date(2026, 11, day), kind=kind)
+            Day.objects.create(worker=self.worker, date=date(2026, 11, day), kind=kind, is_paid=True)
         Day.objects.create(worker=self.worker, date=date(2027, 1, 4), kind="free")
         rows = balances(self.worker, 2026)
         self.assertEqual((rows[0]["used"], rows[0]["reserved"], rows[0]["remaining"]), (2, 1, 2))
@@ -34,6 +34,61 @@ class AnnualBalanceTests(TestCase):
         self.assertContains(page, '<p class="helptext">2 used · 3 reserved</p>')
         self.assertContains(self.client.get("/balances/?year=2027"), "<strong>1 day</strong>")
         self.assertContains(self.client.get("/balances/?year=2028"), "<strong>0 days</strong>")
+
+    @patch("tim.balances.timezone.localdate", return_value=date(2026, 12, 9))
+    def test_pto_checkbox_follows_the_allowance_for_each_leave_type(self, today):
+        self.allowance.days_off = 1
+        self.allowance.sick_days = 1
+        self.allowance.save()
+        for day, kind, paid in (
+            (9, "free", False), (10, "vacation", None), (11, "free", True),
+            (12, "sick", True), (14, "holiday", True), (15, "sick", False),
+        ):
+            Day.objects.create(worker=self.worker, date=date(2026, 12, day), kind=kind, is_paid=paid)
+        self.client.force_login(self.worker)
+        for kind, day, checked in (
+            ("free", "2026-12-17", False), ("sick", "2026-12-17", True),
+            ("sick", "2026-12-19", False), ("sick", "2027-01-04", False),
+        ):
+            with self.subTest(kind=kind, day=day):
+                page = self.client.get(reverse("ask", query={"datum": day, "vrsta": kind}))
+                self.assertIs(page.context["form"]["requested_pto"].value(), checked)
+                self.assertEqual(page.context["pto_balances"]["remaining"], {2026: {"free": 0, "sick": 1}})
+
+        Day.objects.create(worker=self.worker, date=date(2026, 12, 16), kind="sick", is_paid=True)
+        page = self.client.get(reverse("ask", query={"datum": "2026-12-17", "vrsta": "sick"}))
+        self.assertFalse(page.context["form"]["requested_pto"].value())
+
+    def test_reviewer_can_choose_pto_after_the_allowance_runs_out(self):
+        self.allowance.days_off = 1
+        self.allowance.save()
+        self.client.force_login(self.worker)
+        for day in (10, 11):
+            self.assertRedirects(self.client.post(reverse("ask"), {
+                "kind": "free", "start": f"12/{day}/2026", "requested_pto": "on",
+            }), reverse("mine"))
+        first, second = LeaveRequest.objects.filter(worker=self.worker).order_by("start")
+        self.assertTrue(first.requested_pto and second.requested_pto)
+        self.assertFalse(Day.objects.exists())
+
+        self.client.force_login(self.admin)
+        queue = reverse("queue")
+        self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid" checked>', count=2)
+        self.client.post(reverse("decide", args=[first.pk]), {"choice": "approved", "is_paid": "on"})
+        self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid">')
+        self.assertNotContains(self.client.get(queue), '<input type="checkbox" name="is_paid" checked>')
+        self.client.post(reverse("decide", args=[second.pk]), {"choice": "approved", "is_paid": "on"})
+        self.assertTrue(Day.objects.get(source=second).is_paid)
+        self.assertEqual(balances(self.worker, 2026)[0]["remaining"], -1)
+
+        self.client.force_login(self.worker)
+        self.client.post(reverse("ask"), {"kind": "free", "start": "12/14/2026"})
+        unpaid = LeaveRequest.objects.get(worker=self.worker, status="pending")
+        self.assertFalse(unpaid.requested_pto)
+        self.client.force_login(self.admin)
+        self.client.post(reverse("decide", args=[unpaid.pk]), {"choice": "approved"})
+        self.assertIs(Day.objects.get(source=unpaid).is_paid, False)
+        self.assertEqual(balances(self.worker, 2026)[0]["remaining"], -1)
 
     def test_admin_deletes_individual_scheduled_days_from_the_member_balance(self):
         start, end = date(2026, 12, 9), date(2026, 12, 10)
@@ -86,7 +141,7 @@ class AnnualBalanceTests(TestCase):
 
     @patch("tim.balances.timezone.localdate", return_value=date(2026, 12, 3))
     def test_each_balance_card_saves_only_its_annual_allowance(self, today):
-        Day.objects.create(worker=self.worker, date=date(2026, 12, 2), kind="sick")
+        Day.objects.create(worker=self.worker, date=date(2026, 12, 2), kind="sick", is_paid=True)
         self.client.force_login(self.admin)
         url = reverse("member_balance", args=[self.worker.pk], query={"year": 2026})
         page = self.client.get(url)
@@ -119,7 +174,7 @@ class AnnualBalanceTests(TestCase):
         item = LeaveRequest.objects.latest("pk")
         AnnualAllowance.objects.create(worker=self.worker, year=2027, days_off=1)
         self.client.force_login(self.admin)
-        self.client.post(f"/zahtjevi/{item.pk}/odluka/", {"choice":"approved"})
+        self.client.post(f"/zahtjevi/{item.pk}/odluka/", {"choice": "approved", "is_paid": "on"})
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],4)
         self.assertEqual(balances(self.worker,2027)[0]["remaining"],-1)
 
@@ -127,7 +182,7 @@ class AnnualBalanceTests(TestCase):
         from importlib import import_module
         from django.apps import apps
         entry_type = EntryType.objects.create(name="Sick days", color="pink")
-        day = Day.objects.create(worker=self.worker, date=date(2026,11,24), kind="custom", entry_type=entry_type)
+        day = Day.objects.create(worker=self.worker, date=date(2026, 11, 24), kind="custom", entry_type=entry_type, is_paid=True)
         import_module("tim.migrations.0017_classify_existing_sick_days").classify_sick_days(apps, None)
         day.refresh_from_db()
         self.assertEqual(day.kind, "sick")
@@ -139,7 +194,7 @@ class AnnualBalanceTests(TestCase):
         item = LeaveRequest.objects.create(worker=self.worker, start=date(2026,11,20), end=date(2026,11,23), kind="free")
         decide = f"/zahtjevi/{item.pk}/odluka/"
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],5)
-        self.client.post(decide, {"choice":"approved"})
+        self.client.post(decide, {"choice": "approved", "is_paid": "on"})
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],3)
         self.client.post(decide, {"choice":"approved"})
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],3)
@@ -147,10 +202,12 @@ class AnnualBalanceTests(TestCase):
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],5)
         self.client.post(decide, {"choice":"rejected","revision":"1"})
         self.assertEqual(balances(self.worker,2026)[0]["remaining"],5)
-        self.client.post("/unos/", {"kind":"sick","start":"11/24/2026","scope":"selected","workers":[self.worker.pk]})
+        self.client.post("/unos/", {
+            "kind": "sick", "start": "11/24/2026", "scope": "selected", "workers": [self.worker.pk], "is_paid": "on",
+        })
         self.assertEqual(balances(self.worker,2026)[1]["remaining"],4)
         item = LeaveRequest.objects.create(worker=self.worker, start=date(2026,11,25), end=date(2026,11,25), kind="sick")
-        self.client.post(f"/zahtjevi/{item.pk}/odluka/", {"choice":"approved"})
+        self.client.post(f"/zahtjevi/{item.pk}/odluka/", {"choice": "approved", "is_paid": "on"})
         self.assertEqual(balances(self.worker,2026)[1]["remaining"],3)
         self.client.post(f"/zahtjevi/{item.pk}/delete/", {"status":"approved","revision":"0"})
         self.assertEqual(balances(self.worker,2026)[1]["remaining"],4)

@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import User
 from django.db.models import Q
+from .balances import covers_pto
 from .entry_colors import entry_kind_names
 from .models import KINDS, LEAVE, JobRole, EntryType, DatePreference, is_sick_day_name
 
@@ -80,7 +81,21 @@ class Period(forms.Form):
 
 
 class Ask(Period):
+    requested_pto = forms.BooleanField(label="PTO (paid time off)", required=False)
     note = forms.CharField(label="Note", required=False, max_length=2000, widget=forms.Textarea(attrs={"rows": 3}))
+
+    def set_pto_default(self, remaining, year):
+        choices = dict(self.fields["kind"].choices)
+        kind = self.initial.get("kind")
+        if kind not in choices:
+            kind = next(iter(choices), None)
+        try:
+            start = self.fields["start"].to_python(self.initial.get("start"))
+        except forms.ValidationError:
+            return
+        self.initial["requested_pto"] = (
+            covers_pto(remaining, kind, start) if start else remaining.get(year, {}).get(kind, 0) > 0
+        )
 
 
 class People(forms.ModelMultipleChoiceField):
@@ -90,7 +105,9 @@ class People(forms.ModelMultipleChoiceField):
 
 class Entry(Period):
     field_order = ["kind", "holiday_name", "is_paid", "start", "end", "scope", "workers"]
-    is_paid = forms.BooleanField(label="PTO (paid time off)", required=False, help_text="Leave unchecked for unpaid time off.")
+    is_paid = forms.BooleanField(
+        label="PTO (paid time off)", required=False, help_text="Holidays default to PTO. Clear the box for an unpaid entry.",
+    )
     holiday_name = forms.CharField(label="Holiday name (optional)", max_length=100, required=False)
     kind = forms.ChoiceField(label="Entry type", choices=KINDS)
     scope = forms.ChoiceField(label="Applies to", choices=MEMBER_SCOPE_CHOICES)
@@ -100,11 +117,19 @@ class Entry(Period):
         super().__init__(*args, **kwargs)
         active_types = EntryType.objects.filter(archived=False).values_list("pk", "name")
         self.fields["kind"].choices += [(f"custom-{pk}", name) for pk, name in active_types if not is_sick_day_name(name)]
+        if not self.is_bound:
+            choices = dict(self.fields["kind"].choices)
+            kind = self.initial.get("kind")
+            if kind not in choices:
+                kind = next(iter(choices), None)
+            self.initial.setdefault("is_paid", kind == "holiday")
 
     def clean(self):
         data = super().clean()
         if data.get("scope") == "selected" and not data.get("workers"):
             self.add_error("workers", "Select at least one team member.")
+        if data.get("kind") == "holiday" and "is_paid" not in self.data:
+            data["is_paid"] = True
         return data
 
 
@@ -112,7 +137,7 @@ class HolidayEdit(Entry):
     is_paid = forms.ChoiceField(
         label="Pay status",
         choices=[("keep", "Keep individual pay statuses"), *PAY_STATUS_CHOICES],
-        help_text="If you keep individual pay statuses, added members start with an unspecified pay status.",
+        help_text="New members get PTO when existing pay statuses are kept.",
         required=False,
     )
 
@@ -161,8 +186,8 @@ class BulkHolidayForm(forms.Form):
         queryset=User.objects.filter(is_active=True, pending_registration__isnull=True).order_by("first_name", "username"),
         required=False, widget=forms.CheckboxSelectMultiple,
     )
-    is_paid = forms.BooleanField(label="PTO for new entries", required=False,
-                                 help_text="Leave unchecked for unpaid holidays.")
+    is_paid = forms.BooleanField(label="PTO for new entries", required=False, initial=True,
+                                 help_text="Clear the box for unpaid holidays.")
 
     def __init__(self, *args, date_style="us", **kwargs):
         super().__init__(*args, **kwargs)
@@ -201,6 +226,9 @@ class BulkHolidayForm(forms.Form):
         if data.get("scope") == "selected" and "workers" in data and not data["workers"]:
             self.add_error("workers", "Select at least one team member.")
         return data
+
+    def clean_is_paid(self):
+        return self.cleaned_data["is_paid"] if "is_paid" in self.data else True
 
 
 class RoleSelection(forms.Form):

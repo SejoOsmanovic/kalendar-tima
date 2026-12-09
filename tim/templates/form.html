@@ -1,17 +1,35 @@
-{% extends "base.html" %}{% block body %}<small>Scale Up Vacation Tracker</small><h1>{{ title }}</h1>{% if signup_email %}<p>Connected with Google as <strong>{{ signup_email }}</strong>. Review or enter your first and last name, then choose your job role.</p>{% endif %}{% if form.email %}<section class="panel pad narrow">{% include "google_button.html" %}{% endif %}
+{% extends "base.html" %}{% load static %}{% block body %}<small>Scale Up Vacation Tracker</small><h1>{{ title }}</h1>{% if signup_email %}<p>Connected with Google as <strong>{{ signup_email }}</strong>. Review or enter your first and last name, then choose your job role.</p>{% endif %}{% if form.email %}<section class="panel pad narrow">{% include "google_button.html" %}{% endif %}
 {% if form.holiday_name and user.is_staff %}
 <p><a href="{% url 'admin_settings' %}#calendar-labels">Calendar label settings</a></p>
 {% endif %}
 {% if empty_message %}
 <section class="panel pad narrow"><p>{{ empty_message }}</p><a href="{% url 'calendar' %}">Back to calendar</a></section>
 {% else %}
-<form method="post"{% if not form.email %} class="panel pad narrow"{% endif %}>{% csrf_token %}{{ form.as_p }}<div class="actions"><button>{{ button }}</button><a href="/">Cancel</a></div></form>{% if form.email %}</section>{% endif %}{% if form.holiday_name %}<script>
+<form method="post"{% if not form.email %} class="panel pad narrow"{% endif %}>
+  {% csrf_token %}
+  {% if form.holiday_name %}<input type="hidden" name="is_paid" value="false">{% endif %}
+  {{ form.as_p }}
+  <div class="actions"><button>{{ button }}</button><a href="/">Cancel</a></div>
+</form>{% if form.email %}</section>{% endif %}
+{% if form.requested_pto %}
+{{ pto_balances|json_script:"pto-balances" }}
+<script type="module" src="{% static 'leave-pto.js' %}"></script>
+{% endif %}
+{% if form.holiday_name %}<script>
 const kind = document.getElementById("id_kind");
 const holidayName = document.getElementById("id_holiday_name");
+const paid = document.getElementById("id_is_paid");
+let payWasChanged = false;
 function updateHolidayField() {
     holidayName.disabled = kind.value !== "holiday";
     holidayName.closest("p").hidden = holidayName.disabled;
 }
-kind.addEventListener("change", updateHolidayField);
+paid.addEventListener("change", () => { payWasChanged = true; });
+kind.addEventListener("change", () => {
+    updateHolidayField();
+    if (!payWasChanged) {
+        paid.checked = kind.value === "holiday";
+    }
+});
 updateHolidayField();
 </script>{% endif %}{% endif %}{% endblock %}
