@@ -8,10 +8,10 @@
     <a href="{% url 'my_balance' %}">My balance</a>
     {% if can_review %}<a href="/zahtjevi/">Requests <b>{{ pending }}</b></a>{% endif %}
     {% if user.is_staff %}<a href="/tim/">Team <b id="registration-count" title="Pending registrations" data-url="{% url 'registration_count' %}">{{ pending_registrations }}</b></a>{% endif %}
-    <a href="/preferences/">My preferences</a>
   </nav>
   <div class="account-actions">
     <form method="post" action="/odjava/">{% csrf_token %}<span>{{ user.get_full_name|default:user.username }}</span> <button class="light">Sign out</button></form>
+    <a class="button light" href="{% url 'preferences' %}">My preferences</a>
     {% if user.is_staff %}<a class="settings-link light" href="{% url 'admin_settings' %}" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙︎</span></a>{% endif %}
   </div>
   {% endif %}
