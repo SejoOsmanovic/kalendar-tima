@@ -27,4 +27,15 @@
 {% include "role_badge.html" with role=role %}
 {% include "color_picker.html" with selected=role.color %}
 <button class="light">Save color</button></form>{% endfor %}
-</details><details><summary>Add a job role</summary><form action="{% url 'add_role' %}" method="post">{% csrf_token %}<label>Role name<input name="name" maxlength="60" required></label>{% include "color_picker.html" with selected="purple" %}<button>Add role</button></form></details></section><form class="panel pad" method="post"><h2>New account</h2>{% csrf_token %}{{ form.as_p }}<button>Add member</button></form></aside></div>{% endblock %}
+</details><details><summary>Add a job role</summary><form action="{% url 'add_role' %}" method="post">{% csrf_token %}<label>Role name<input name="name" maxlength="60" required></label>{% include "color_picker.html" with selected="purple" %}<button>Add role</button></form></details></section>
+    <details class="team-add-member"{% if form.errors %} open{% endif %}>
+      <summary class="button">Add member</summary>
+      <form class="panel pad team-add-member-form" method="post" aria-label="New account">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button>Create account</button>
+      </form>
+    </details>
+  </aside>
+</div>
+{% endblock %}

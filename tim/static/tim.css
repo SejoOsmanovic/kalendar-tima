@@ -120,7 +120,7 @@
 .team-member-manage > summary::-webkit-details-marker { display: none; }
 .team-member-manage[open] > summary { background: #edf5f0; }
 .team-member-manage[open] > summary span { transform: rotate(180deg); }
-.team-member summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
+.team-member summary:focus-visible, .team-add-member > summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
 .team-member-settings { margin-top: 12px; padding: 14px; border: 1px solid #dce4e0; border-radius: 10px; background: #f7faf8; }
 .team-member-settings h4 { margin: 0 0 8px; font-size: 14px; }
 .team-member-group > details + details, .team-member-group > details + form { margin-top: 8px; }
@@ -129,3 +129,6 @@
 .team-member-archive > summary { width: fit-content; color: #91342c; font-weight: 650; }
 .team-member-archive form { margin-top: 8px; }
 .team-member-archive button { background: #91342c; }
+.team-add-member > summary { list-style: none; }
+.team-add-member > summary::-webkit-details-marker { display: none; }
+.team-add-member-form { margin-top: 10px; }
