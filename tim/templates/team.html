@@ -13,6 +13,9 @@
   {% endif %}
   {% if slack_main_test_available and m.is_active %}
   <button class="light" name="send_to" value="main_admin" aria-label="Test main admin reminder for {{ m.get_full_name|default:m.username }}">Test main admin reminder</button>
+  {% if m.pk in slack_test_members %}
+  <button class="light" name="send_to" value="request_flow" aria-label="Test Slack request for {{ m.get_full_name|default:m.username }}">Test Slack request</button>
+  {% endif %}
   {% endif %}
 </form>
 {% endif %}

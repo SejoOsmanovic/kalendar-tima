@@ -140,6 +140,9 @@ def request_notice_recipients(item):
     subscriptions = active_slack_subscriptions()
     if item.status != "pending":
         return set(subscriptions.filter(user_id=item.worker_id).values_list("member_id", flat=True))
+    if item.slack_test_started_by_id:
+        primary = main_admin_reminder_target()
+        return {primary} if primary else set()
 
     reviewers = subscriptions.filter(
         Q(user__is_staff=True) | Q(user__approval_roles__memberrole__user_id=item.worker_id),
@@ -169,10 +172,14 @@ def request_notice_message(item, site_url):
     period = start if item.start == item.end else f"{start} – {format_date(item.end, 'M j, Y')}"
     if item.status == "pending":
         worker_name = item.worker.get_full_name() or item.worker.username
-        title = f"New time-off request from {escape(' '.join(worker_name.split()), quote=False)}"
+        safe_name = escape(' '.join(worker_name.split()), quote=False)
+        title = (f"TEST · Sample time-off request for {safe_name}" if item.slack_test_started_by_id
+                 else f"New time-off request from {safe_name}")
         route, link_label = "queue", "Review the request"
     else:
         decision = "approved" if item.status == "approved" else "declined"
+        if item.slack_test_started_by_id:
+            return f"TEST · Your sample time-off request was {decision}\n{item.get_kind_display()} · {period}"
         title = f"Your time-off request was {decision}"
         route, link_label = "mine", "View your request"
     link = urljoin(site_url, reverse(route) + f"#request-{item.pk}")
@@ -195,8 +202,9 @@ def deliver_request_notices(site_url, *, request_id=None):
                 if (notice.status == item.status and notice.revision == item.revision
                         and notice.recipient_id in request_notice_recipients(item)):
                     send_dm(request_notice_message(item, site_url), recipient=notice.recipient_id)
+                    notice.sent_at = timezone.now()
                 notice.completed_at = timezone.now()
-                notice.save(update_fields=["completed_at"])
+                notice.save(update_fields=["completed_at", "sent_at"])
         except SlackDeliveryError as exc:
             logger.warning("Slack request notice delivery failed. %s", exc)
             delivered = False

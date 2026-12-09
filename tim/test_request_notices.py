@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .models import Day, JobRole, LeaveRequest, MemberRole, SlackRequestNotice, SlackSubscription
+from .models import AdminChange, Day, JobRole, LeaveRequest, MemberRole, SlackRequestNotice, SlackSubscription
 from .slack_reminders import SlackDeliveryError, deliver_request_notices
 
 
@@ -101,3 +101,47 @@ class RequestNoticeTests(TestCase):
         self.assertFalse(SlackRequestNotice.objects.filter(request=item, status="approved").exists())
         item.refresh_from_db()
         self.assertEqual(item.status, "approved")
+
+    def test_slack_request_test_sends_two_labeled_dms_and_uses_the_admins_approval(self):
+        self.client.force_login(self.admin)
+        test_url = reverse("send_member_slack_test", args=[self.worker.pk])
+        for _ in range(2):
+            self.assertEqual(self.client.post(test_url, {"send_to": "request_flow"}).status_code, 302)
+        item = LeaveRequest.objects.get(slack_test_started_by=self.admin)
+        decide_url = reverse("decide", args=[item.pk])
+        approval = {"choice": "approved", "revision": 0}
+        self.assertEqual(list(SlackRequestNotice.objects.values_list("recipient_id", flat=True)), ["UPRIMARY"])
+        self.client.post(decide_url, approval)
+        item.refresh_from_db()
+        self.assertEqual(item.status, "pending")
+
+        self.assertTrue(deliver_request_notices("https://tracker.example/"))
+        self.send_dm.assert_called_once()
+        self.assertIn("TEST · Sample time-off request for Taylor", self.send_dm.call_args.args[0])
+        self.assertContains(self.client.get(reverse("queue")), "Approve test request")
+        self.assertContains(self.client.get(reverse("queue")), "Sent to Slack")
+
+        self.client.force_login(self.editor_lead)
+        self.assertEqual(self.client.post(decide_url, approval).status_code, 404)
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(reverse("mine")), "SLACK TEST")
+
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(decide_url, approval).status_code, 302)
+        self.assertTrue(deliver_request_notices("https://tracker.example/"))
+        self.assertEqual(self.send_dm.call_count, 2)
+        self.assertEqual(self.send_dm.call_args.kwargs["recipient"], "UEMPLOYEE")
+        self.assertIn("TEST · Your sample time-off request was approved", self.send_dm.call_args.args[0])
+        self.assertContains(self.client.get(reverse("queue")), "Sent to Slack", count=2)
+        self.assertFalse(Day.objects.exists())
+        self.assertFalse(AdminChange.objects.exists())
+
+    def test_slack_request_test_requires_full_admin_and_enabled_member(self):
+        endpoint = reverse("send_member_slack_test", args=[self.worker.pk])
+        self.client.force_login(self.editor_lead)
+        self.assertEqual(self.client.post(endpoint, {"send_to": "request_flow"}).status_code, 403)
+
+        self.client.force_login(self.admin)
+        SlackSubscription.objects.filter(user=self.worker).update(enabled=False)
+        self.assertEqual(self.client.post(endpoint, {"send_to": "request_flow"}).status_code, 404)
+        self.assertFalse(LeaveRequest.objects.exists())

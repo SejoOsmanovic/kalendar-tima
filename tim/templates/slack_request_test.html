@@ -1,0 +1,16 @@
+{% include "delete_request.html" %}
+<small>SLACK TEST · {{ r.get_status_display }}</small>
+<h2>{{ r.get_kind_display }} · {{ r.worker.get_full_name|default:r.worker.username }}</h2>
+<p><strong>{{ r.start|date:date_format }}</strong></p>
+<p>New request DM to main administrator · <strong>{% if r.test_submission.sent_at %}Sent to Slack{% elif r.test_submission.completed_at %}Delivery skipped{% else %}Waiting for Slack{% endif %}</strong></p>
+{% if r.status == "pending" %}
+  {% if r.test_submission.sent_at %}
+  <form method="post" action="{% url 'decide' r.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="revision" value="{{ r.revision|stringformat:'d' }}">
+    <button name="choice" value="approved">Approve test request</button>
+  </form>
+  {% endif %}
+{% elif r.status == "approved" or r.status == "rejected" %}
+  <p>Decision DM to {{ r.worker.get_full_name|default:r.worker.username }} · <strong>{% if r.test_decision.sent_at %}Sent to Slack{% elif r.test_decision.completed_at %}Delivery skipped{% elif r.test_decision %}Waiting for Slack{% else %}Slack notifications unavailable{% endif %}</strong></p>
+{% endif %}

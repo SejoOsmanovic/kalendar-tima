@@ -19,11 +19,11 @@ from django.views.decorators.http import require_POST, require_safe
 
 from .forms import Ask, Entry, Member, Registration, RoleSelection, ApprovalScope, DateSettings
 from .models import Day, KINDS, LEAVE, LeaveRequest, PendingRegistration, JobRole, MemberRole, EntryType, DatePreference
-from .models import AdminChange, AnnualAllowance, SICK_DAY_LABEL, is_sick_day_name
+from .models import AdminChange, AnnualAllowance, SICK_DAY_LABEL, SlackRequestNotice, is_sick_day_name
 from .forms import AllowanceSettings
 from .balances import balances
 from .change_history import calendar_values, display_fields, record_change
-from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, queue_request_notices, send_test_reminder
+from .slack_reminders import active_slack_subscriptions, main_admin_reminder_target, next_workday, queue_request_notices, send_test_reminder
 
 MONTHS = "January February March April May June July August September October November December".split()
 ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
@@ -31,10 +31,14 @@ ALLOWANCE_FIELDS = ("days_off", "sick_days", "holidays")
 
 def reviewable_requests(user):
     if user.is_staff:
-        return LeaveRequest.objects.all()
+        return LeaveRequest.objects.filter(Q(slack_test_started_by__isnull=True) | Q(slack_test_started_by=user))
     if not user.approval_roles.exists():
         return None
-    return LeaveRequest.objects.filter(worker__job__role__approvers=user).exclude(worker=user)
+    return LeaveRequest.objects.filter(worker__job__role__approvers=user, slack_test_started_by__isnull=True).exclude(worker=user)
+
+
+def member_requests(user):
+    return LeaveRequest.objects.filter(worker=user, slack_test_started_by__isnull=True)
 
 
 def date_style(user):
@@ -59,7 +63,7 @@ def badge(request):
         return {"google_client_id": settings.GOOGLE_CLIENT_ID,
                 "google_return_url": request.build_absolute_uri(reverse("google_return")) if settings.GOOGLE_REDIRECT_ENABLED else ""}
     context = {"date_format": "d.m.Y." if date_style(request.user) == "eu" else "m/d/Y",
-               "decisions": LeaveRequest.objects.filter(worker=request.user, decision_seen=False,
+               "decisions": member_requests(request.user).filter(decision_seen=False,
                status__in=["approved", "rejected"]).order_by("-decided")}
     requests = reviewable_requests(request.user)
     if requests is not None:
@@ -73,7 +77,7 @@ def badge(request):
 @login_required
 @require_POST
 def acknowledge(request, pk):
-    LeaveRequest.objects.filter(pk=pk, worker=request.user, status__in=["approved", "rejected"]).update(decision_seen=True)
+    member_requests(request.user).filter(pk=pk, status__in=["approved", "rejected"]).update(decision_seen=True)
     return redirect("mine")
 
 
@@ -315,13 +319,13 @@ def entry(request):
 
 @login_required
 def mine(request):
-    return render(request, "requests.html", {"items": LeaveRequest.objects.filter(worker=request.user).select_related("reviewer").order_by("-pk")})
+    return render(request, "requests.html", {"items": member_requests(request.user).select_related("reviewer").order_by("-pk")})
 
 
 @login_required
 @require_POST
 def withdraw(request, pk):
-    changed = LeaveRequest.objects.filter(pk=pk, worker=request.user, status="pending").update(status="withdrawn")
+    changed = member_requests(request.user).filter(pk=pk, status="pending").update(status="withdrawn")
     messages.info(request, "Request withdrawn." if changed else "This request cannot be withdrawn.")
     return redirect("mine")
 
@@ -333,7 +337,11 @@ def queue(request):
         raise PermissionDenied
     items = requests.select_related("worker", "reviewer").order_by("-pk")
     for item in items:
-        if item.status == "pending":
+        if item.slack_test_started_by_id:
+            notices = {notice.status: notice for notice in item.slackrequestnotice_set.all()}
+            item.test_submission = notices.get("pending")
+            item.test_decision = notices.get(item.status)
+        elif item.status == "pending":
             item.overlap = Day.objects.filter(date__range=(item.start, item.end)).exclude(worker=item.worker).select_related("worker").order_by("date","worker__first_name")
     return render(request, "requests.html", {"items": sorted(items, key=lambda r: r.status != "pending"), "review": True})
 
@@ -344,7 +352,7 @@ def decide(request, pk):
     requests = reviewable_requests(request.user)
     if requests is None:
         raise PermissionDenied
-    get_object_or_404(requests.only("pk"), pk=pk)
+    item = get_object_or_404(requests.only("pk", "slack_test_started_by", "status"), pk=pk)
     choice = request.POST.get("choice")
     comment = request.POST.get("comment", "").strip()
     try:
@@ -353,15 +361,23 @@ def decide(request, pk):
         return HttpResponseBadRequest("Invalid request revision.")
     if choice not in ("approved","rejected") or len(comment)>2000:
         return HttpResponseBadRequest("Invalid decision or comment.")
+    queue_url = reverse("queue")
+    if item.slack_test_started_by_id:
+        queue_url += f"#request-{pk}"
+        if item.status == "pending" and not SlackRequestNotice.objects.filter(
+            request=item, revision=revision, status="pending", sent_at__isnull=False,
+        ).exists():
+            messages.info(request, "Wait for Slack to accept the new-request message before approving the test.")
+            return redirect(queue_url)
     try:
         with transaction.atomic():
-            paid = request.POST.get("is_paid") == "on" if choice == "approved" else None
+            paid = request.POST.get("is_paid") == "on" if choice == "approved" and not item.slack_test_started_by_id else None
             changed = requests.filter(pk=pk, status="pending", revision=revision).update(status=choice, reviewer=request.user, decided=timezone.now(), comment=comment, decision_seen=False, is_paid=paid)
             if not changed:
                 messages.info(request, "This request has already been reviewed or withdrawn.")
             else:
                 item = LeaveRequest.objects.select_related("worker").get(pk=pk)
-                if choice == "approved":
+                if choice == "approved" and not item.slack_test_started_by_id:
                     insert_days([item.worker], item.start, item.end, item.kind, item, is_paid=item.is_paid)
                     record_change(request.user, "Leave approved", item.get_kind_display(),
                                   after=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
@@ -369,20 +385,20 @@ def decide(request, pk):
                 messages.success(request, "Decision saved.")
     except IntegrityError:
         messages.error(request, "This member already has time off during this period. The request is still pending.")
-    return redirect("queue")
+    return redirect(queue_url)
 
 
 @admin
 @require_POST
 def delete_request(request, pk):
     with transaction.atomic():
-        item = LeaveRequest.objects.select_for_update().filter(pk=pk).first()
+        item = reviewable_requests(request.user).select_for_update().filter(pk=pk).first()
         if not item:
             messages.info(request, "This request has already been deleted.")
         elif item.status != request.POST.get("status") or str(item.revision) != request.POST.get("revision"):
             messages.info(request, "The request has changed. Review it before deleting.")
         else:
-            if item.status == "approved":
+            if item.status == "approved" and not item.slack_test_started_by_id:
                 record_change(request.user, "Approved leave deleted", item.get_kind_display(),
                               before=calendar_values(item.start, item.end, [(item.worker, item.is_paid)]))
             Day.objects.filter(source=item).delete()
@@ -395,7 +411,7 @@ def delete_request(request, pk):
 @require_POST
 def undo_decision(request, pk):
     with transaction.atomic():
-        item = get_object_or_404(LeaveRequest.objects.select_for_update(), pk=pk)
+        item = get_object_or_404(LeaveRequest.objects.select_for_update(), pk=pk, slack_test_started_by__isnull=True)
         if item.status not in ("approved", "rejected") or request.POST.get("revision") != str(item.revision):
             messages.info(request, "This decision has already changed. Review the latest request.")
             return redirect("queue")
@@ -457,11 +473,23 @@ def send_member_slack_test(request, pk):
         recipient = main_admin_reminder_target()
         if recipient is None:
             return HttpResponseBadRequest("The main administrator's Slack reminders are unavailable.")
-    elif send_to == "member":
+    elif send_to in ("member", "request_flow"):
         subscription = get_object_or_404(active_slack_subscriptions().select_related("user"), user_id=pk)
         member, recipient = subscription.user, subscription.member_id
     else:
         return HttpResponseBadRequest("Choose a recipient for the Slack test.")
+
+    if send_to == "request_flow":
+        if main_admin_reminder_target() is None:
+            return HttpResponseBadRequest("The main administrator's Slack reminders are unavailable.")
+        target = next_workday(timezone.localdate())
+        with transaction.atomic():
+            item, _ = LeaveRequest.objects.get_or_create(
+                worker=member, slack_test_started_by=request.user, status="pending",
+                defaults={"kind": "free", "start": target, "end": target},
+            )
+            queue_request_notices(item, request.build_absolute_uri("/"))
+        return redirect(f"{reverse('queue')}#request-{item.pk}")
 
     member_name = name(member)
     to_main_admin = send_to == "main_admin"

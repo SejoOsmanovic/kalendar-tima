@@ -49,6 +49,7 @@ class MemberRole(models.Model):
 class LeaveRequest(models.Model):
     is_paid = models.BooleanField(null=True)
     worker = models.ForeignKey(User, on_delete=models.PROTECT)
+    slack_test_started_by = models.ForeignKey(User, null=True, on_delete=models.PROTECT, related_name="+")
     start = models.DateField()
     end = models.DateField()
     kind = models.CharField(max_length=12, choices=LEAVE + [("vacation", "Days off")])
@@ -59,6 +60,15 @@ class LeaveRequest(models.Model):
     decided = models.DateTimeField(null=True)
     decision_seen = models.BooleanField(default=False)
     revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["worker", "slack_test_started_by"],
+                condition=models.Q(status="pending", slack_test_started_by__isnull=False),
+                name="one_pending_slack_request_test",
+            ),
+        ]
 
 
 class ReversedDecision(models.Model):
@@ -156,6 +166,7 @@ class SlackRequestNotice(models.Model):
     status = models.CharField(max_length=12)
     recipient_id = models.CharField(max_length=32)
     completed_at = models.DateTimeField(null=True)
+    sent_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [
