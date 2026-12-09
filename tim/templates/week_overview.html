@@ -18,7 +18,7 @@
     <section>
       <h3>Later this week</h3>
       {% for day, entries in upcoming_absences %}
-        <h4><a href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">{{ day|date:"l" }} · {{ day|date:date_format }}</a></h4>
+        <h4><a data-calendar-select="{{ day|date:'Y-m-d' }}" href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">{{ day|date:"l" }} · {{ day|date:date_format }}</a></h4>
         {% include "week_absences.html" %}
       {% empty %}
         <p class="helptext">No upcoming individual absences this week.</p>
@@ -30,7 +30,7 @@
       <ul class="week-list">
         {% for day, title, count in week_holidays %}
         <li class="week-holiday">
-          <a href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}"><span class="tag holiday">{{ title }}</span></a>
+          <a data-calendar-select="{{ day|date:'Y-m-d' }}" href="?dan={{ day|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}"><span class="tag holiday">{{ title }}</span></a>
           <span class="helptext">{{ day|date:"D" }} {{ day|date:date_format }} · {{ count }} member{{ count|pluralize }}</span>
         </li>
         {% endfor %}

@@ -1,0 +1,15 @@
+{% for row in rows %}
+<div class="record">
+  <div>
+    <strong>{{ row.worker.get_full_name|default:row.worker.username }}</strong>
+    <div>{% include "role_badge.html" with role=row.worker.job.role %}</div>
+  </div>
+  <span class="tag {{ row.calendar_badge }}">{{ row.label }}</span>
+  {% if user.is_staff or user.pk == row.worker_id %}{% include "pay_status.html" with paid=row.is_paid %}{% endif %}
+  {% if user.is_staff and row.kind == "holiday" and not row.source_id %}
+  <a href="{% url 'edit_holiday' row.pk %}?member=1" aria-label="Edit holiday for {{ row.worker.get_full_name|default:row.worker.username }}">Edit holiday</a>
+  {% endif %}
+</div>
+{% empty %}
+<p>No absences recorded for this day{% if person or role %} with these filters{% endif %}.</p>
+{% endfor %}

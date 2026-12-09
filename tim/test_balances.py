@@ -127,6 +127,28 @@ class CalendarEntryTests(TestCase):
         self.admin = User.objects.create_user("owner", is_staff=True)
         self.worker = User.objects.create_user("member")
 
+    def test_preloaded_day_details_respect_role_filters_and_pay_visibility(self):
+        editor = JobRole.objects.get(name="Video Editor")
+        colleague = User.objects.create_user("colleague")
+        MemberRole.objects.create(user=colleague, role=editor)
+        date_with_entries = date(2026, 12, 10)
+        holiday = Day.objects.create(worker=colleague, date=date_with_entries, kind="holiday", is_paid=True)
+        Day.objects.create(worker=self.admin, date=date_with_entries, kind="free")
+        url = reverse("calendar", query={"dan": "2026-12-09", "rola": editor.pk})
+
+        self.client.force_login(self.worker)
+        page = self.client.get(url)
+        cell = next(cell for cell in page.context["cells"] if cell["date"] == date_with_entries)
+        self.assertEqual(cell["rows"], [holiday])
+        self.assertContains(page, '<template data-day-records="2026-12-10">')
+        self.assertNotContains(page, "PTO (paid)")
+        self.assertNotContains(page, "Edit holiday for colleague")
+
+        self.client.force_login(self.admin)
+        page = self.client.get(url)
+        self.assertContains(page, "PTO (paid)")
+        self.assertContains(page, "Edit holiday for colleague")
+
     def test_admin_can_open_a_prefilled_entry_for_the_selected_date(self):
         self.client.force_login(self.admin)
         for day, label, kind in ((10, "Add Sick Day", "sick"), (11, "Add Holiday", "holiday")):

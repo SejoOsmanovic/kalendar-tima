@@ -208,7 +208,7 @@ def calendar_view(request):
         for row in day_rows:
             show_pto = row.is_paid is True and (request.user.is_staff or row.worker_id == request.user.pk)
             kinds.add((row.calendar_badge, row.label, show_pto))
-        cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows)})
+        cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows), "rows": day_rows})
     custom_types = [entry_type for entry_type in entry_types if not is_sick_day_name(entry_type.name)]
     legend = [(sick_badge if kind == "sick" else kind, label) for kind, label in KINDS]
     legend += [(entry_type.badge_class, entry_type.name) for entry_type in custom_types]
