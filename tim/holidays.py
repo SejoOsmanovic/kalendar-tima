@@ -13,6 +13,7 @@ from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_safe
 
 from .change_history import calendar_values, record_change
+from .entry_colors import entry_kind_names, lock_entry_labels
 from .forms import BulkHolidayForm, HolidayEdit
 from .models import Day
 from .views import admin, date_style, insert_days, name
@@ -38,17 +39,23 @@ def holiday_list(request):
     for entry in entries:
         key = (entry.date, entry.holiday_name)
         groups.setdefault(key, []).append(entry)
-    add_date = today if year_start.year == today.year else year_start
+    add_url = ""
+    if "holiday" in entry_kind_names(active_only=True):
+        add_date = today if year_start.year == today.year else year_start
+        add_url = reverse("entry", query={"datum": add_date.isoformat(), "vrsta": "holiday", "from": "holidays"})
     return render(request, "holidays.html", {
         "year": year_start.year,
         "groups": [{"entries": entries, "mixed_pay": len({entry.is_paid for entry in entries}) > 1}
                    for entries in groups.values()],
-        "add_url": reverse("entry", query={"datum": add_date.isoformat(), "vrsta": "holiday", "from": "holidays"}),
+        "add_url": add_url,
     })
 
 
 @transaction.atomic
 def assign_team_holidays(holidays, *, is_paid, actor):
+    lock_entry_labels()
+    if "holiday" not in entry_kind_names(active_only=True):
+        raise ValidationError("Restore the holiday label in Settings to add holidays.")
     workers = User.objects.filter(is_active=True, pending_registration__isnull=True).only(
         "id", "first_name", "last_name", "username",
     ).order_by("pk")
@@ -85,6 +92,9 @@ def add_holidays(request, year):
     if not 1 <= year <= 9999:
         return HttpResponseBadRequest("Invalid year.")
     list_url = reverse("holidays", query={"year": year})
+    if "holiday" not in entry_kind_names(active_only=True):
+        messages.error(request, "Restore the holiday label in Settings to add holidays.")
+        return redirect(list_url)
     form = BulkHolidayForm(
         request.POST if request.method == "POST" else None,
         initial={"year": year}, date_style=date_style(request.user),

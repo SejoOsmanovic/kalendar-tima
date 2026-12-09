@@ -7,12 +7,18 @@ RESERVED_NAMES["free"].update({"day off", "vacation"})
 RESERVED_NAMES["sick"].add("sick days")
 
 
-def entry_kind_names():
-    return DEFAULT_LABELS | dict(EntryKindColor.objects.exclude(label="").values_list("kind", "label"))
+def entry_kind_names(*, active_only=False):
+    names = DEFAULT_LABELS.copy()
+    for kind, label, archived in EntryKindColor.objects.values_list("kind", "label", "archived"):
+        if active_only and archived:
+            names.pop(kind, None)
+        elif label:
+            names[kind] = label
+    return names
 
 
 def lock_entry_labels():
-    # A shared row serializes name changes across built-in labels and custom entry types.
+    # Serialize label changes with creation of entries or requests using those labels.
     EntryKindColor.objects.select_for_update().get_or_create(kind="free")
 
 
@@ -31,6 +37,7 @@ def builtin_entry_labels(entry_types):
     settings = list(EntryKindColor.objects.all())
     configured = {item.kind: item.color for item in settings if item.color}
     names = DEFAULT_LABELS | {item.kind: item.label for item in settings if item.label}
+    archived = {item.kind for item in settings if item.archived}
     if "sick" not in configured:
         sick_types = [entry for entry in entry_types if is_sick_day_name(entry.name)]
         if sick_types:
@@ -43,6 +50,7 @@ def builtin_entry_labels(entry_types):
             "name": names[kind],
             "color": configured.get(kind, DEFAULT_COLORS[kind]),
             "badge_class": f"custom role-{configured[kind]}" if kind in configured else kind,
+            "archived": kind in archived,
         }
         for kind in DEFAULT_LABELS
     }

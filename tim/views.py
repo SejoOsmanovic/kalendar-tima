@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -117,17 +117,30 @@ def change_history(request):
 @admin
 @require_safe
 def admin_settings(request):
-    entry_types = list(EntryType.objects.all())
+    roles = JobRole.objects.annotate(
+        has_members=Exists(MemberRole.objects.filter(role_id=OuterRef("pk"))),
+        has_approvers=Exists(JobRole.approvers.through.objects.filter(jobrole_id=OuterRef("pk"))),
+    )
+    entry_types = list(EntryType.objects.annotate(in_use=Exists(Day.objects.filter(entry_type_id=OuterRef("pk")))))
     color_labels = [
-        {**label, "url": reverse("builtin_type_color", args=[kind])}
+        {
+            **label,
+            "url": reverse("builtin_type_color", args=[kind]),
+            "availability_url": reverse("builtin_label_availability", args=[kind]),
+        }
         for kind, label in builtin_entry_labels(entry_types).items()
     ]
     color_labels += [
-        {"name": item.name, "badge_class": item.badge_class, "color": item.color, "url": reverse("type_color", args=[item.pk])}
+        {
+            "name": item.name, "badge_class": item.badge_class, "color": item.color,
+            "archived": item.archived, "can_delete": not item.in_use,
+            "url": reverse("type_color", args=[item.pk]),
+            "availability_url": reverse("entry_type_availability", args=[item.pk]),
+        }
         for item in entry_types if not is_sick_day_name(item.name)
     ]
     return render(request, "admin_settings.html", {
-        "roles": JobRole.objects.all(), "colors": JobRole.COLORS, "color_labels": color_labels,
+        "roles": roles, "colors": JobRole.COLORS, "color_labels": color_labels,
     })
 
 
@@ -246,22 +259,26 @@ def calendar_view(request):
             show_pto = row.is_paid is True and (request.user.is_staff or row.worker_id == request.user.pk)
             kinds.add((row.calendar_badge, row.display_label, show_pto))
         cells.append({"date": day, "kinds": sorted(kinds), "away_count": len(day_rows), "rows": day_rows})
-    custom_types = [entry_type for entry_type in entry_types if not is_sick_day_name(entry_type.name)]
-    legend = [(label["badge_class"], label["name"]) for label in builtin_labels.values()]
+    custom_types = [entry_type for entry_type in entry_types
+                    if not entry_type.archived and not is_sick_day_name(entry_type.name)]
+    active_labels = {kind: label for kind, label in builtin_labels.items() if not label["archived"]}
+    legend = [(label["badge_class"], label["name"]) for label in active_labels.values()]
     legend += [(entry_type.badge_class, entry_type.name) for entry_type in custom_types]
+    request_kinds = [(kind, names[kind]) for kind, _ in LEAVE if kind in active_labels]
     entry_shortcuts = []
     query = {"datum": selected.isoformat()}
+    entry_kinds = [(kind, names[kind]) for kind in active_labels]
+    entry_kinds += [(f"custom-{entry_type.pk}", entry_type.name) for entry_type in custom_types]
     if request.user.is_staff:
         query["osoba"] = person
         entry_shortcuts = [(label, reverse("entry", query={**query, "vrsta": kind})) for kind, label in (
-            ("sick", f"Add {names['sick']}"), ("holiday", f"Add {names['holiday']}"), ("free", "Other entry"),
-        )]
-        entry_kinds = list(names.items()) + [(f"custom-{entry_type.pk}", entry_type.name) for entry_type in custom_types]
-        entry_route = "entry"
-    else:
-        entry_kinds = [(kind, names[kind]) for kind, _ in LEAVE]
-        entry_route = "ask"
-    quick_entry_options = [(label, reverse(entry_route, query={**query, "vrsta": kind})) for kind, label in entry_kinds]
+            ("sick", f"Add {names['sick']}"), ("holiday", f"Add {names['holiday']}"),
+        ) if kind in active_labels]
+        if entry_kinds:
+            entry_shortcuts.append(("Other entry", reverse("entry", query={**query, "vrsta": entry_kinds[0][0]})))
+    quick_kinds = entry_kinds if request.user.is_staff else request_kinds
+    entry_route = "entry" if request.user.is_staff else "ask"
+    quick_entry_options = [(label, reverse(entry_route, query={**query, "vrsta": kind})) for kind, label in quick_kinds]
     first = selected.replace(day=1)
     return render(request, "calendar.html", {"selected": selected, "today": today, "month": MONTHS[selected.month-1],
         "prev": (first-timedelta(days=1)).replace(day=1), "next": (first+timedelta(days=32)).replace(day=1),
@@ -270,7 +287,8 @@ def calendar_view(request):
         "week_start": week_start, "week_end": week_end, "today_absences": week_absences.pop(today, []),
         "upcoming_absences": week_absences.items(), "week_holidays": week_holidays,
         "holiday_badge": builtin_labels["holiday"]["badge_class"],
-        "legend": legend, "entry_shortcuts": entry_shortcuts, "quick_entry_options": quick_entry_options})
+        "legend": legend, "entry_shortcuts": entry_shortcuts, "quick_entry_options": quick_entry_options,
+        "can_add_entry": bool(entry_kinds), "can_request_leave": bool(request_kinds)})
 
 
 def insert_days(workers, start, end, kind, source=None, holiday_name="", entry_type_id=None, *, is_paid):
@@ -279,16 +297,21 @@ def insert_days(workers, start, end, kind, source=None, holiday_name="", entry_t
 
 
 @login_required
+@transaction.atomic
 def ask(request):
+    if request.method == "POST":
+        lock_entry_labels()
     initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
     form = Ask(request.POST if request.method == "POST" else None, date_style=date_style(request.user), initial=initial)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            item = LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
-            queue_request_notices(item, request.build_absolute_uri("/"))
+        item = LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
+        queue_request_notices(item, request.build_absolute_uri("/"))
         messages.success(request, "Your request has been submitted.")
         return redirect("mine")
-    return render(request, "form.html", {"form": form, "title": "Request time off", "button": "Submit request"})
+    return render(request, "form.html", {
+        "form": form, "title": "Request time off", "button": "Submit request",
+        "empty_message": "" if form.fields["kind"].choices else "No leave types are available to request.",
+    })
 
 
 @admin
@@ -329,6 +352,45 @@ def type_color(request, pk=None, kind=None):
     return redirect(reverse("admin_settings", query={"panel": "entry-colors"}, fragment="calendar-labels"))
 
 
+@admin
+@require_POST
+def change_entry_availability(request, pk=None, kind=None):
+    action = request.POST.get("action")
+    if action not in {"delete", "archive", "restore"} or (pk is None and kind not in dict(KINDS)):
+        return HttpResponseBadRequest("Choose a valid label action.")
+
+    settings_url = reverse("admin_settings", query={"panel": "entry-colors"}, fragment="calendar-labels")
+    try:
+        with transaction.atomic():
+            lock_entry_labels()
+            entry_type = get_object_or_404(EntryType, pk=pk) if pk is not None else None
+            if entry_type and is_sick_day_name(entry_type.name):
+                kind = "sick"
+            if action == "delete":
+                if kind or Day.objects.filter(entry_type=entry_type).exists():
+                    raise ValidationError("This label can be archived to preserve calendar history.")
+                label = entry_type.name
+                entry_type.delete()
+                result = "deleted"
+            else:
+                if kind:
+                    target, _ = EntryKindColor.objects.get_or_create(kind=kind)
+                    label = target.label or dict(KINDS)[kind]
+                else:
+                    target = entry_type
+                    label = target.name
+                target.archived = action == "archive"
+                target.save(update_fields=["archived"])
+                result = "archived" if target.archived else "restored"
+    except ValidationError as error:
+        messages.error(request, error.message)
+    except IntegrityError:
+        messages.error(request, "This label can be archived to preserve calendar history.")
+    else:
+        messages.success(request, f"{label} {result}.")
+    return redirect(settings_url)
+
+
 def create_entry_type(request):
     label = request.POST.get("name", "").strip()
     color = request.POST.get("color", "purple")
@@ -358,6 +420,7 @@ def add_entry_type(request):
 
 
 @admin
+@transaction.atomic
 def entry(request):
     if request.method == "POST" and request.POST.get("action") == "add_type":
         created = create_entry_type(request)
@@ -366,6 +429,8 @@ def entry(request):
             messages.success(request, "The new type is selected for this entry.")
             query["vrsta"] = f"custom-{created.pk}"
         return redirect(reverse("entry", query=query))
+    if request.method == "POST":
+        lock_entry_labels()
     initial = {"start": request.GET.get("datum", ""), "kind": request.GET.get("vrsta", "free")}
     if "osoba" in request.GET:
         initial.update(scope="selected", workers=[request.GET["osoba"]])
@@ -391,7 +456,10 @@ def entry(request):
             if data["kind"] == "holiday" and request.GET.get("from") == "holidays":
                 return redirect(reverse("holidays", query={"year": data["start"].year}))
             return redirect("/?dan="+data["start"].isoformat())
-    return render(request, "form.html", {"form": form, "title": "New calendar entry", "button": "Save entry"})
+    return render(request, "form.html", {
+        "form": form, "title": "New calendar entry", "button": "Save entry",
+        "empty_message": "" if form.fields["kind"].choices else "No calendar entry types are available.",
+    })
 
 
 @login_required
@@ -620,6 +688,27 @@ def role_color(request, pk):
         messages.error(request, "A role with this name already exists.")
     else:
         messages.success(request, f"Changes saved for {role.name}.")
+    return redirect(reverse("admin_settings", query={"panel": "role-colors"}, fragment="job-roles"))
+
+
+@admin
+@require_POST
+def delete_role(request, pk):
+    try:
+        with transaction.atomic():
+            role = get_object_or_404(JobRole.objects.select_for_update(), pk=pk)
+            if MemberRole.objects.filter(role=role).exists():
+                raise ValidationError("Reassign the members using this role before deleting it.")
+            if role.approvers.exists():
+                raise ValidationError("Remove approval permissions for this role before deleting it.")
+            label = role.name
+            role.delete()
+    except ValidationError as error:
+        messages.error(request, error.message)
+    except IntegrityError:
+        messages.error(request, "This role is in use. Refresh Settings and try again.")
+    else:
+        messages.success(request, f"{label} deleted.")
     return redirect(reverse("admin_settings", query={"panel": "role-colors"}, fragment="job-roles"))
 
 

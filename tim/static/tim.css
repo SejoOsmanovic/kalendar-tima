@@ -137,6 +137,10 @@
 .settings-control { border-top: 1px solid #dce4e0; margin-top: 12px; padding-top: 12px; }
 .settings-control summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
 .settings-shortcut { margin-top: 12px; }
+.settings-remove, .settings-restore { margin-top: 12px; }
+.settings-remove > summary { width: fit-content; color: #91342c; font-weight: 650; }
+.settings-remove button { background: #91342c; }
+.settings-note { color: #47645f; font-size: .9rem; }
 
 .account-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .settings-link {

@@ -50,9 +50,9 @@ class Period(forms.Form):
 
     def __init__(self, *args, date_style="us", **kwargs):
         super().__init__(*args, **kwargs)
-        names = entry_kind_names()
+        names = entry_kind_names(active_only=True)
         kind_field = self.fields["kind"]
-        kind_field.choices = [(kind, names[kind]) for kind, _ in kind_field.choices]
+        kind_field.choices = [(kind, names[kind]) for kind, _ in kind_field.choices if kind in names]
         month_first = date_style == "us"
         formats = date_input_formats(date_style)
         for key in ("start", "end"):
@@ -96,8 +96,8 @@ class Entry(Period):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["kind"].choices += [(f"custom-{pk}", name) for pk, name in EntryType.objects.values_list("pk", "name")
-            if not is_sick_day_name(name)]
+        active_types = EntryType.objects.filter(archived=False).values_list("pk", "name")
+        self.fields["kind"].choices += [(f"custom-{pk}", name) for pk, name in active_types if not is_sick_day_name(name)]
 
     def clean(self):
         data = super().clean()

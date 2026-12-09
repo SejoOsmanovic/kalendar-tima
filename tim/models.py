@@ -84,6 +84,7 @@ class ReversedDecision(models.Model):
 
 class EntryType(models.Model):
     color = models.CharField(max_length=10, choices=JobRole.COLORS, default="purple")
+    archived = models.BooleanField(default=False)
 
     @property
     def badge_class(self):
@@ -100,6 +101,7 @@ class EntryKindColor(models.Model):
     kind = models.CharField(max_length=12, primary_key=True, choices=KINDS)
     color = models.CharField(max_length=10, choices=JobRole.COLORS, blank=True, default="")
     label = models.CharField(max_length=60, blank=True, default="")
+    archived = models.BooleanField(default=False)
 
 
 class Day(models.Model):

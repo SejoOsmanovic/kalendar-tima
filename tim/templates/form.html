@@ -2,6 +2,9 @@
 {% if form.holiday_name and user.is_staff %}
 <p><a href="{% url 'admin_settings' %}#calendar-labels">Calendar label settings</a></p>
 {% endif %}
+{% if empty_message %}
+<section class="panel pad narrow"><p>{{ empty_message }}</p><a href="{% url 'calendar' %}">Back to calendar</a></section>
+{% else %}
 <form method="post"{% if not form.email %} class="panel pad narrow"{% endif %}>{% csrf_token %}{{ form.as_p }}<div class="actions"><button>{{ button }}</button><a href="/">Cancel</a></div></form>{% if form.email %}</section>{% endif %}{% if form.holiday_name %}<script>
 const kind = document.getElementById("id_kind");
 const holidayName = document.getElementById("id_holiday_name");
@@ -11,4 +14,4 @@ function updateHolidayField() {
 }
 kind.addEventListener("change", updateHolidayField);
 updateHolidayField();
-</script>{% endif %}{% endblock %}
+</script>{% endif %}{% endif %}{% endblock %}

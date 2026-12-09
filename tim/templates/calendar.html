@@ -5,10 +5,14 @@
   <div><small>TEAM WORKSPACE</small><h1>Team calendar</h1></div>
   <div class="actions">
     {% if user.is_staff %}
+    {% if can_add_entry %}
     <a class="button light" data-calendar-date-param="datum" href="/unos/?datum={{ selected|date:'Y-m-d' }}">New entry</a>
+    {% endif %}
     <a class="button light" data-calendar-date-param="year" href="{% url 'holidays' %}?year={{ selected.year|stringformat:'d' }}">Manage holidays</a>
     {% endif %}
+    {% if can_request_leave %}
     <a class="button" data-calendar-date-param="datum" href="/trazi/?datum={{ selected|date:'Y-m-d' }}">＋ Request time off</a>
+    {% endif %}
   </div>
 </div>
 {% include "week_overview.html" %}
@@ -21,7 +25,7 @@
        {% if cell.date == selected %}aria-current="date"{% endif %}
        data-calendar-select="{{ cell.date|date:'Y-m-d' }}"
        data-date-label="{{ cell.date|date:date_format }}"
-       title="Double-click to {% if user.is_staff %}add an entry{% else %}request time off{% endif %}"
+       {% if quick_entry_options %}title="Double-click to {% if user.is_staff %}add an entry{% else %}request time off{% endif %}"{% endif %}
        href="?dan={{ cell.date|date:'Y-m-d' }}&amp;osoba={{ person }}&amp;rola={{ role }}">
         <div class="day-heading">
             <strong>{{ cell.date.day }}</strong>
@@ -55,7 +59,9 @@
     </div>
     {% endif %}
     <div id="calendar-day-records">{% include "day_records.html" %}</div>
+    {% if can_request_leave %}
     <a data-calendar-date-param="datum" href="/trazi/?datum={{ selected|date:'Y-m-d' }}">Request this day off →</a>
+    {% endif %}
   </section>
   <form id="calendar-filters" class="panel pad" method="get"><small>CALENDAR FILTERS</small><input id="calendar-filter-date" type="hidden" name="dan" value="{{ selected|date:'Y-m-d' }}"><label for="rola">Job role</label><select id="rola" name="rola"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}" {% if r.pk == role %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><label for="osoba">Team member</label><select id="osoba" name="osoba"><option value="">Everyone</option>{% for u in people %}<option value="{{ u.pk }}" {% if u.pk == person %}selected{% endif %}>{{ u.get_full_name|default:u.username }}{% if not u.is_active %} (archived){% endif %}</option>{% endfor %}</select><button class="light">Apply filters</button></form></aside></div>
 {% for cell in cells %}
@@ -71,6 +77,8 @@
   <div class="calendar-entry-choices">
     {% for label, url in quick_entry_options %}
     <a class="button light" data-calendar-date-param="datum" href="{{ url }}">{{ label }}</a>
+    {% empty %}
+    <p>{% if user.is_staff %}No calendar entry types are available.{% else %}No leave types are available to request.{% endif %}</p>
     {% endfor %}
   </div>
   <form method="dialog"><button class="light">Cancel</button></form>

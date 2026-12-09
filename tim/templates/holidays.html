@@ -4,8 +4,10 @@
   <h1>Holidays</h1>
   <div class="actions">
     <a class="button light" href="{% url 'calendar' %}">Calendar</a>
+    {% if add_url %}
     <a class="button light" href="{{ add_url }}">Add Holiday</a>
     <a class="button" href="{% url 'add_holidays' year %}">Add multiple holidays</a>
+    {% endif %}
   </div>
 </div>
 <form method="get" class="actions">

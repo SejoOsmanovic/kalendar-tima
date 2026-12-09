@@ -19,13 +19,32 @@
     <details class="settings-control"{% if request.GET.panel == 'role-colors' %} open{% endif %}>
       <summary>Edit job roles</summary>
       {% for role in roles %}
-      <form class="type-colors" method="post" action="{% url 'role_color' role.pk %}" aria-label="Edit job role {{ role.name }}">
-        {% csrf_token %}
-        {% include "role_badge.html" with role=role %}
-        <label>Role name<input name="name" value="{{ role.name }}" maxlength="60" required></label>
-        {% include "color_picker.html" with selected=role.color %}
-        <button class="light" aria-label="Save changes to job role {{ role.name }}">Save changes</button>
-      </form>
+      <div class="type-colors">
+        <form method="post" action="{% url 'role_color' role.pk %}" aria-label="Edit job role {{ role.name }}">
+          {% csrf_token %}
+          {% include "role_badge.html" with role=role %}
+          <label>Role name<input name="name" value="{{ role.name }}" maxlength="60" required></label>
+          {% include "color_picker.html" with selected=role.color %}
+          <button class="light" aria-label="Save changes to job role {{ role.name }}">Save changes</button>
+        </form>
+        {% if role.has_members or role.has_approvers %}
+        <p class="settings-note">
+          {% if role.has_members %}This role is assigned to accounts.{% endif %}
+          {% if role.has_approvers %}This role is used for approvals.{% endif %}
+        </p>
+        {% else %}
+        <details class="settings-remove">
+          <summary aria-label="Delete job role {{ role.name }}">Delete role</summary>
+          <form method="post" action="{% url 'delete_role' role.pk %}">
+            {% csrf_token %}
+            <p>Permanently delete <strong>{{ role.name }}</strong>?</p>
+            <button>Confirm deletion</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% empty %}
+      <p>No job roles yet.</p>
       {% endfor %}
     </details>
   </section>
@@ -33,7 +52,9 @@
   <section id="calendar-labels" class="panel pad">
     <h2>Calendar labels</h2>
     <div class="actions">
-      {% for item in color_labels %}<span class="tag {{ item.badge_class }}">{{ item.name }}</span>{% endfor %}
+      {% for item in color_labels %}
+        {% if not item.archived %}<span class="tag {{ item.badge_class }}">{{ item.name }}</span>{% endif %}
+      {% endfor %}
     </div>
     <details class="settings-control"{% if request.GET.panel == 'entry-add' %} open{% endif %}>
       <summary>Add an entry type</summary>
@@ -47,13 +68,40 @@
     <details id="entry-type-colors" class="settings-control"{% if request.GET.panel == 'entry-colors' %} open{% endif %}>
       <summary>Edit calendar labels</summary>
       {% for item in color_labels %}
-      <form class="type-colors" method="post" action="{{ item.url }}" aria-label="Edit label {{ item.name }}">
-        {% csrf_token %}
-        <strong class="tag {{ item.badge_class }}">{{ item.name }}</strong>
-        <label>Label name<input name="name" value="{{ item.name }}" maxlength="60" required></label>
-        {% include "color_picker.html" with selected=item.color %}
-        <button class="light" aria-label="Save changes to label {{ item.name }}">Save changes</button>
-      </form>
+      <div class="type-colors">
+        <form method="post" action="{{ item.url }}" aria-label="Edit label {{ item.name }}">
+          {% csrf_token %}
+          <strong class="tag {{ item.badge_class }}">{{ item.name }}</strong>
+          {% if item.archived %}<span class="settings-note">Archived</span>{% endif %}
+          <label>Label name<input name="name" value="{{ item.name }}" maxlength="60" required></label>
+          {% include "color_picker.html" with selected=item.color %}
+          <button class="light" aria-label="Save changes to label {{ item.name }}">Save changes</button>
+        </form>
+        {% if item.archived %}
+        <form class="settings-restore" method="post" action="{{ item.availability_url }}">
+          {% csrf_token %}
+          <button class="light" name="action" value="restore" aria-label="Restore label {{ item.name }}">Restore label</button>
+        </form>
+        {% else %}
+        <details class="settings-remove">
+          {% if item.can_delete %}
+          <summary aria-label="Delete label {{ item.name }}">Delete label</summary>
+          {% else %}
+          <summary aria-label="Archive label {{ item.name }}">Archive label</summary>
+          {% endif %}
+          <form method="post" action="{{ item.availability_url }}">
+            {% csrf_token %}
+            {% if item.can_delete %}
+            <p>Permanently delete <strong>{{ item.name }}</strong>?</p>
+            <button name="action" value="delete">Confirm deletion</button>
+            {% else %}
+            <p>Hide <strong>{{ item.name }}</strong> from new choices? It will stay on existing entries.</p>
+            <button name="action" value="archive">Confirm archive</button>
+            {% endif %}
+          </form>
+        </details>
+        {% endif %}
+      </div>
       {% endfor %}
     </details>
   </section>
