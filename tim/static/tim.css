@@ -52,6 +52,20 @@
 .day[data-date-label] { touch-action: manipulation; }
 .calendar-entry-dialog { width: min(420px, calc(100% - 32px)); margin: auto; overflow: auto; }
 .calendar-entry-dialog::backdrop { background: rgb(13 38 35 / 45%); }
+.entry-edit-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.entry-delete-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  color: #91342c;
+  font: 24px/1 system-ui;
+}
+.entry-delete-trigger:hover, .entry-delete-trigger:focus-visible { background: #fbe4e3; }
+#delete-day-dialog:target { display: block; position: static; margin-inline-start: 0; }
+#delete-day-dialog button[value="delete"] { background: #91342c; }
 .calendar-entry-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
 .calendar-entry-choices a { text-align: center; overflow-wrap: anywhere; }
 

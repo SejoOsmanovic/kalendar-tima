@@ -30,7 +30,8 @@ class CalendarEntryEditingTests(TestCase):
         self.assertContains(page, f'{reverse("edit_holiday", args=[holiday.pk])}?member=1')
         editor = self.client.get(edit_url)
         self.assertContains(editor, "Edit calendar entry")
-        self.assertContains(editor, "<summary>Delete day</summary>")
+        self.assertContains(editor, 'aria-label="Delete day" title="Delete day" aria-haspopup="dialog">×</a>')
+        self.assertContains(editor, "Are you sure you want to delete this day?")
 
         for user in (self.worker, self.approver):
             self.client.force_login(user)
