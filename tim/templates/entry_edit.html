@@ -1,18 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
 <p><a href="{{ calendar_url }}">← Calendar</a></p>
-<div id="entry-edit-heading" class="entry-edit-heading narrow">
-  <div>
-    <h1>Edit calendar entry</h1>
-    <p>{{ day.worker.get_full_name|default:day.worker.username }} · {{ label }}</p>
-  </div>
-  <a id="delete-day-trigger" class="entry-delete-trigger" href="#delete-day-dialog"
-     aria-label="Delete day" title="Delete day" aria-haspopup="dialog">×</a>
-</div>
+<h1 id="entry-edit-heading">Edit calendar entry</h1>
+<p>{{ day.worker.get_full_name|default:day.worker.username }} · {{ label }}</p>
 <form method="post" class="panel pad narrow">
   {% csrf_token %}
   <input type="hidden" name="version" value="{{ version }}">
-  {% if day.source_id %}<p>Pay status applies to this day of the approved request.</p>{% endif %}
+  <div class="actions entry-edit-toolbar">
+    {% if day.source_id %}<p class="helptext">Pay status applies to this day of the approved request.</p>{% endif %}
+    <a id="delete-day-trigger" class="button light entry-delete-trigger" href="#delete-day-dialog"
+       aria-haspopup="dialog">Delete day</a>
+  </div>
   {{ form.as_p }}
   <div class="actions">
     <button name="action" value="save">Save changes</button>

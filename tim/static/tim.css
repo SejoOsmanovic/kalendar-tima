@@ -52,16 +52,12 @@
 .day[data-date-label] { touch-action: manipulation; }
 .calendar-entry-dialog { width: min(420px, calc(100% - 32px)); margin: auto; overflow: auto; }
 .calendar-entry-dialog::backdrop { background: rgb(13 38 35 / 45%); }
-.entry-edit-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.entry-edit-toolbar p { margin: 0; }
 .entry-delete-trigger {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
+  margin-inline-start: auto;
+  padding: 7px 10px;
   color: #91342c;
-  font: 24px/1 system-ui;
+  border-color: #e1b9b4;
 }
 .entry-delete-trigger:hover, .entry-delete-trigger:focus-visible { background: #fbe4e3; }
 #delete-day-dialog:target { display: block; position: static; margin-inline-start: 0; }
