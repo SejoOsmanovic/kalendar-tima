@@ -1,0 +1,94 @@
+<article class="team-member{% if m.is_active %} team-member-active{% endif %}">
+  <div class="team-member-overview">
+    <div class="team-member-identity">
+      <div class="team-member-title">
+        <h3>{{ member_name }}</h3>
+        {% include "role_badge.html" with role=m.job.role %}
+        {% if m.is_staff %}<span class="tag team-member-status">Administrator</span>{% endif %}
+        {% if not m.is_active %}<span class="tag team-member-status">Archived</span>{% endif %}
+      </div>
+      {% if m.username != member_name %}<p class="helptext">{{ m.username }}</p>{% endif %}
+      {% if not m.is_staff and m.approval_roles.all %}
+      <p class="helptext">Approves {{ m.approval_roles.all|join:", " }}</p>
+      {% endif %}
+    </div>
+    <a class="team-member-balance" href="{% url 'member_balance' m.pk %}" aria-label="Leave balance for {{ member_name }}">Leave balance</a>
+  </div>
+
+  {% if m.is_active %}
+  <details class="team-member-manage" name="team-member-management">
+    <summary class="button light" aria-label="Manage {{ member_name }}">Manage <span aria-hidden="true">▾</span></summary>
+    <div class="team-member-settings">
+      <section class="team-member-group">
+        <h4>Role &amp; permissions</h4>
+        <details>
+          <summary>Change role</summary>
+          <form method="post" action="{% url 'assign_role' m.pk %}">
+            {% csrf_token %}
+            <label>Job role for {{ member_name }}
+              <select name="job_role" required>
+                <option value="">Select a role</option>
+                {% for role in roles %}
+                <option value="{{ role.pk }}" {% if m.job.role_id == role.pk %}selected{% endif %}>{{ role.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button>Save role</button>
+          </form>
+        </details>
+        {% if m.pk != user.pk %}
+          {% if not m.is_superuser %}
+          <details>
+            <summary>Approval permissions</summary>
+            <form method="post" action="{% url 'approval_scope' m.pk %}">
+              {% csrf_token %}
+              <fieldset>
+                <legend>Leave requests this member can review</legend>
+                {% for role in roles %}
+                <label><input type="checkbox" name="roles" value="{{ role.pk }}" {% if role in m.approval_roles.all %}checked{% endif %}> {{ role.name }}</label>
+                {% endfor %}
+              </fieldset>
+              <p>Choose one or more roles. Clear all roles to remove approval access.</p>
+              {% if m.is_staff %}<p>Saving replaces this member’s full administrator access with the selected approval permissions.</p>{% endif %}
+              <button class="light">{% if m.is_staff %}Replace administrator access{% else %}Save approval permissions{% endif %}</button>
+            </form>
+          </details>
+          {% endif %}
+          {% if not m.is_staff %}
+          <form method="post" action="{% url 'promote' m.pk %}">{% csrf_token %}<button class="light">Make administrator</button></form>
+          {% endif %}
+        {% endif %}
+      </section>
+
+      {% if m.pk in slack_test_members or slack_main_test_available %}
+      <section class="team-member-group">
+        <h4>Slack tests</h4>
+        <form class="actions" action="{% url 'send_member_slack_test' m.pk %}" method="post">
+          {% csrf_token %}
+          {% if m.pk in slack_test_members %}
+          <button class="light" name="send_to" value="member" aria-label="Send Slack test to {{ member_name }}">Send Slack test</button>
+          {% endif %}
+          {% if slack_main_test_available %}
+          <button class="light" name="send_to" value="main_admin" aria-label="Test main admin reminder for {{ member_name }}">Test main admin reminder</button>
+            {% if m.pk in slack_test_members %}
+            <button class="light" name="send_to" value="request_flow" aria-label="Test Slack request for {{ member_name }}">Test Slack request</button>
+            {% endif %}
+          {% endif %}
+        </form>
+      </section>
+      {% endif %}
+
+      {% if m.pk != user.pk %}
+      <details class="team-member-archive">
+        <summary>Archive</summary>
+        <form method="post" action="{% url 'archive' m.pk %}">
+          {% csrf_token %}
+          <p>Archiving {{ member_name }} disables their account and withdraws their pending requests.</p>
+          <button>Confirm archive</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+</article>

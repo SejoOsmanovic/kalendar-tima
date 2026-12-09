@@ -82,3 +82,50 @@
 .change-values th:first-child { width: 23%; }
 .change-values td { white-space: pre-line; }
 .change-values .value-changed td:last-child { font-weight: 650; }
+
+.team-member {
+  --manage-width: 6.25rem;
+  --member-padding: 14px;
+  position: relative;
+  border-top: 1px solid #e2e9e5;
+  padding-block: var(--member-padding);
+}
+.team-member-overview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px 16px;
+}
+.team-member-active .team-member-overview { margin-inline-end: calc(var(--manage-width) + 12px); }
+.team-member-identity { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.team-member-identity p { margin: 3px 0 0; }
+.team-member-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.team-member-title h3 { min-width: 0; margin: 0; }
+.team-member-status { background: #ecf1ee; color: #3e5b50; }
+.team-member-balance { display: inline-flex; align-items: center; min-height: 39px; font-weight: 600; }
+.team-member-balance:hover { text-decoration: underline; }
+.team-member-manage > summary {
+  position: absolute;
+  inset-block-start: var(--member-padding);
+  inset-inline-end: 0;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  width: var(--manage-width);
+  min-height: 39px;
+  list-style: none;
+}
+.team-member-manage > summary::-webkit-details-marker { display: none; }
+.team-member-manage[open] > summary { background: #edf5f0; }
+.team-member-manage[open] > summary span { transform: rotate(180deg); }
+.team-member summary:focus-visible { outline: 3px solid #bd792f; outline-offset: 2px; }
+.team-member-settings { margin-top: 12px; padding: 14px; border: 1px solid #dce4e0; border-radius: 10px; background: #f7faf8; }
+.team-member-settings h4 { margin: 0 0 8px; font-size: 14px; }
+.team-member-group > details + details, .team-member-group > details + form { margin-top: 8px; }
+.team-member-group + .team-member-group, .team-member-archive { border-top: 1px solid #dce4e0; margin-top: 12px; padding-top: 12px; }
+.team-member-group fieldset { min-width: 0; margin: 8px 0; }
+.team-member-archive > summary { width: fit-content; color: #91342c; font-weight: 650; }
+.team-member-archive form { margin-top: 8px; }
+.team-member-archive button { background: #91342c; }
