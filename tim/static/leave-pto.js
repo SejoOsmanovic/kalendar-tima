@@ -1,7 +1,6 @@
 const pto = document.getElementById("id_requested_pto");
 const { kind, start, end } = pto.form.elements;
 const { year, remaining, dateStyle } = JSON.parse(document.getElementById("pto-balances").textContent);
-let payWasChanged = false;
 
 function parseDate(value) {
     const dotted = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\.?$/.exec(value);
@@ -41,14 +40,19 @@ function hasPtoBalance() {
     );
 }
 
-function updatePtoDefault() {
-    if (!payWasChanged) pto.checked = hasPtoBalance();
+let optedOut = hasPtoBalance() && !pto.checked;
+
+function updatePto() {
+    const available = hasPtoBalance();
+    pto.disabled = !available;
+    pto.checked = available && !optedOut;
 }
 
-pto.addEventListener("change", () => { payWasChanged = true; });
+pto.addEventListener("change", () => { optedOut = !pto.checked; });
 kind.addEventListener("change", () => {
-    payWasChanged = false;
-    updatePtoDefault();
+    optedOut = false;
+    updatePto();
 });
-start.addEventListener("input", updatePtoDefault);
-end.addEventListener("input", updatePtoDefault);
+start.addEventListener("input", updatePto);
+end.addEventListener("input", updatePto);
+updatePto();

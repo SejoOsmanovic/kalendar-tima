@@ -359,9 +359,16 @@ def ask(request):
     style = date_style(request.user)
     form = Ask(request.POST if request.method == "POST" else None, date_style=style, initial=initial)
     if request.method == "POST" and form.is_valid():
-        item = LeaveRequest.objects.create(worker=request.user, **form.cleaned_data)
+        data = form.cleaned_data
+        message = "Your request has been submitted."
+        if data["requested_pto"] and not covers_pto(
+            personal_pto_remaining(request.user), data["kind"], data["start"], data["end"],
+        ):
+            data["requested_pto"] = False
+            message = "Your request was submitted without PTO because PTO is unavailable for the selected dates."
+        item = LeaveRequest.objects.create(worker=request.user, **data)
         queue_request_notices(item, request.build_absolute_uri("/"))
-        messages.success(request, "Your request has been submitted.")
+        messages.success(request, message)
         return redirect("mine")
     year = timezone.localdate().year
     remaining = personal_pto_remaining(request.user)

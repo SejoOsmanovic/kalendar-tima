@@ -52,7 +52,9 @@ class AnnualBalanceTests(TestCase):
         ):
             with self.subTest(kind=kind, day=day):
                 page = self.client.get(reverse("ask", query={"datum": day, "vrsta": kind}))
-                self.assertIs(page.context["form"]["requested_pto"].value(), checked)
+                checkbox = page.context["form"]["requested_pto"]
+                self.assertIs(checkbox.value(), checked)
+                self.assertIs(checkbox.field.widget.attrs["disabled"], not checked)
                 self.assertEqual(page.context["pto_balances"]["remaining"], {2026: {"free": 0, "sick": 1}})
 
         Day.objects.create(worker=self.worker, date=date(2026, 12, 16), kind="sick", is_paid=True)
@@ -76,18 +78,21 @@ class AnnualBalanceTests(TestCase):
         self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid" checked>', count=2)
         self.client.post(reverse("decide", args=[first.pk]), {"choice": "approved", "is_paid": "on"})
         self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid">')
-        self.assertNotContains(self.client.get(queue), '<input type="checkbox" name="is_paid" checked>')
-        self.client.post(reverse("decide", args=[second.pk]), {"choice": "approved", "is_paid": "on"})
-        self.assertTrue(Day.objects.get(source=second).is_paid)
-        self.assertEqual(balances(self.worker, 2026)[0]["remaining"], -1)
+        self.client.post(reverse("decide", args=[second.pk]), {"choice": "approved"})
+        self.assertIs(Day.objects.get(source=second).is_paid, False)
+        self.assertEqual(balances(self.worker, 2026)[0]["remaining"], 0)
 
         self.client.force_login(self.worker)
-        self.client.post(reverse("ask"), {"kind": "free", "start": "12/14/2026"})
+        response = self.client.post(reverse("ask"), {
+            "kind": "free", "start": "12/14/2026", "requested_pto": "on",
+        }, follow=True)
+        self.assertContains(response, "Your request was submitted without PTO")
         unpaid = LeaveRequest.objects.get(worker=self.worker, status="pending")
         self.assertFalse(unpaid.requested_pto)
         self.client.force_login(self.admin)
-        self.client.post(reverse("decide", args=[unpaid.pk]), {"choice": "approved"})
-        self.assertIs(Day.objects.get(source=unpaid).is_paid, False)
+        self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid">')
+        self.client.post(reverse("decide", args=[unpaid.pk]), {"choice": "approved", "is_paid": "on"})
+        self.assertIs(Day.objects.get(source=unpaid).is_paid, True)
         self.assertEqual(balances(self.worker, 2026)[0]["remaining"], -1)
 
     def test_admin_deletes_individual_scheduled_days_from_the_member_balance(self):

@@ -13,7 +13,7 @@
 </form>{% if form.email %}</section>{% endif %}
 {% if form.requested_pto %}
 {{ pto_balances|json_script:"pto-balances" }}
-<script type="module" src="{% static 'leave-pto.js' %}"></script>
+<script type="module" src="{% static 'leave-pto.js' %}?v=2"></script>
 {% endif %}
 {% if form.holiday_name %}<script>
 const kind = document.getElementById("id_kind");

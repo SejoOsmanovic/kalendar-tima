@@ -92,10 +92,11 @@ class Ask(Period):
         try:
             start = self.fields["start"].to_python(self.initial.get("start"))
         except forms.ValidationError:
-            return
-        self.initial["requested_pto"] = (
-            covers_pto(remaining, kind, start) if start else remaining.get(year, {}).get(kind, 0) > 0
-        )
+            available = False
+        else:
+            available = covers_pto(remaining, kind, start) if start else remaining.get(year, {}).get(kind, 0) > 0
+        self.initial["requested_pto"] = available
+        self.fields["requested_pto"].widget.attrs["disabled"] = not available
 
 
 class People(forms.ModelMultipleChoiceField):
