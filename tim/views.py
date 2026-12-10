@@ -626,14 +626,23 @@ def queue(request):
         raise PermissionDenied
     names = entry_kind_names()
     items = labeled_requests(requests.select_related("worker", "reviewer").order_by("-pk"), names)
+    pto_by_worker = {}
     for item in items:
         if item.slack_test_started_by_id:
             notices = {notice.status: notice for notice in item.slackrequestnotice_set.all()}
             item.test_submission = notices.get("pending")
             item.test_decision = notices.get(item.status)
         elif item.status == "pending":
+            if item.worker_id not in pto_by_worker:
+                pto_by_worker[item.worker_id] = personal_pto_remaining(item.worker)
+            remaining = pto_by_worker[item.worker_id]
+            kind = "free" if item.kind == "vacation" else item.kind
+            item.pto_balances = [
+                (year, remaining.get(year, {}).get(kind))
+                for year in range(item.start.year, item.end.year + 1)
+            ]
             item.approve_as_pto = item.requested_pto and covers_pto(
-                personal_pto_remaining(item.worker), item.kind, item.start, item.end,
+                remaining, kind, item.start, item.end,
             )
             item.overlap = list(Day.objects.filter(date__range=(item.start, item.end)).exclude(worker=item.worker)
                                 .select_related("worker", "entry_type").order_by("date", "worker__first_name"))

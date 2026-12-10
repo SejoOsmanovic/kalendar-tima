@@ -75,9 +75,13 @@ class AnnualBalanceTests(TestCase):
 
         self.client.force_login(self.admin)
         queue = reverse("queue")
-        self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid" checked>', count=2)
+        page = self.client.get(queue)
+        self.assertContains(page, '<input type="checkbox" name="is_paid" checked>', count=2)
+        self.assertContains(page, "(1 day remaining)", count=2)
         self.client.post(reverse("decide", args=[first.pk]), {"choice": "approved", "is_paid": "on"})
-        self.assertContains(self.client.get(queue), '<input type="checkbox" name="is_paid">')
+        page = self.client.get(queue)
+        self.assertContains(page, '<input type="checkbox" name="is_paid">')
+        self.assertContains(page, "(0 days remaining)")
         self.client.post(reverse("decide", args=[second.pk]), {"choice": "approved"})
         self.assertIs(Day.objects.get(source=second).is_paid, False)
         self.assertEqual(balances(self.worker, 2026)[0]["remaining"], 0)
@@ -94,6 +98,32 @@ class AnnualBalanceTests(TestCase):
         self.client.post(reverse("decide", args=[unpaid.pk]), {"choice": "approved", "is_paid": "on"})
         self.assertIs(Day.objects.get(source=unpaid).is_paid, True)
         self.assertEqual(balances(self.worker, 2026)[0]["remaining"], -1)
+
+    def test_review_shows_pto_for_the_requests_leave_type_and_years(self):
+        self.allowance.sick_days = 2
+        self.allowance.save()
+        AnnualAllowance.objects.create(worker=self.worker, year=2027, sick_days=3)
+        Day.objects.create(worker=self.worker, date=date(2026, 12, 10), kind="sick", is_paid=True)
+        LeaveRequest.objects.create(
+            worker=self.worker, kind="sick", requested_pto=False,
+            start=date(2026, 12, 31), end=date(2027, 1, 4),
+        )
+        LeaveRequest.objects.create(
+            worker=self.worker, kind="free", start=date(2026, 12, 28), end=date(2026, 12, 28),
+        )
+        colleague = User.objects.create_user("colleague")
+        LeaveRequest.objects.create(
+            worker=colleague, kind="sick", start=date(2026, 12, 30), end=date(2026, 12, 30),
+        )
+
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse("queue"))
+        self.assertContains(page, "(1 day remaining in 2026 · 3 days remaining in 2027)")
+        self.assertContains(page, "(5 days remaining)")
+        self.assertContains(page, "(no allowance set)")
+
+        self.client.force_login(self.worker)
+        self.assertNotContains(self.client.get(reverse("mine")), "days remaining")
 
     def test_admin_deletes_individual_scheduled_days_from_the_member_balance(self):
         start, end = date(2026, 12, 9), date(2026, 12, 10)
