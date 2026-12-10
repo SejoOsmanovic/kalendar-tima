@@ -1,6 +1,17 @@
-{% load static %}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}Scale Up Vacation Tracker{% endblock %}</title><link rel="stylesheet" href="{% static 'tim.css' %}?v=3"></head><body>
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}Scale Up Vacation Tracker{% endblock %}</title>
+  <link rel="icon" type="image/png" sizes="256x256" href="{% static 'su-vacation-tracker-icon.png' %}">
+  <link rel="stylesheet" href="{% static 'tim.css' %}?v=4">
+</head>
+<body>
 <header><div class="bar">
-  <a class="brand" href="/"><span class="icon">▦</span> Scale Up Vacation Tracker</a>
+  <a class="brand" href="{% url 'calendar' %}">
+    <img src="{% static 'scale-up-vacation-tracker-logo.png' %}" width="192" height="64" alt="Scale Up Vacation Tracker">
+  </a>
   {% if user.is_authenticated %}
   <nav aria-label="Main menu">
     <a href="/">Calendar</a>
